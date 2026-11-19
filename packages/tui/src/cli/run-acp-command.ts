@@ -11,6 +11,7 @@ import { writeTuiRegionPreference } from '../auth/region-preference.js';
 import { prepareTuiDataDir, resolveActiveTuiProfile } from '../runtime/data-dir.js';
 import { createDeferredTuiRuntime } from '../runtime/deferred.js';
 import type { SystemPromptOverrides } from './system-prompt-options.js';
+import { workspacePathLimitMessage } from './workspace-path.js';
 import type {
   CreatedTuiRuntime,
   createTuiRuntime,
@@ -72,9 +73,15 @@ export async function runTuiAcpCommand(
     const dataDir = await (dependencies.prepareDataDir
       ? dependencies.prepareDataDir()
       : prepareTuiDataDir(activeProfile !== undefined ? { profile: activeProfile } : {}));
+    const workspaceDir = (dependencies.workspaceDir ?? (() => process.cwd()))();
+    // Git and shell tools start in the workspace directory. On Windows a
+    // directory beyond MAX_PATH makes those spawns fail asynchronously and kill
+    // the process, so the server stops here with an explanation instead.
+    const workspacePathLimit = workspacePathLimitMessage(workspaceDir);
+    if (workspacePathLimit) throw new Error(workspacePathLimit);
     const runtimeOptions = {
       dataDir,
-      workspaceDir: (dependencies.workspaceDir ?? (() => process.cwd()))(),
+      workspaceDir,
       version,
       surface: 'acp' as const,
       ptcDefaultOn: true,

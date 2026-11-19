@@ -67,6 +67,7 @@ import {
   resolveTuiManagedBackendLane,
   resolveTuiStartupEnvironmentOption,
 } from '../cli/environment.js';
+import { workspacePathLimitMessage } from '../cli/workspace-path.js';
 import {
   resolveMcodeStartupUpdateNotice,
   shouldCheckMcodeUpdateOnStartup,
@@ -235,6 +236,11 @@ export async function launchTui(
 
   const homeDirectory = options.homeDir ?? homedir();
   const workspaceDir = options.workspaceDir ?? process.cwd();
+  // Git and shell tools start in the workspace directory. On Windows a
+  // directory beyond MAX_PATH makes those spawns fail asynchronously and kill
+  // the process, so the run stops here with an explanation instead.
+  const workspacePathLimit = workspacePathLimitMessage(workspaceDir);
+  if (workspacePathLimit) throw new Error(workspacePathLimit);
   const dataDir = options.dataDir ?? (await (dependencies.prepareDataDir ?? prepareTuiDataDir)());
   const { diagnosticUploadsEnabled, usageEnabled } = resolveTuiTelemetryPolicy(
     path.join(dataDir, 'config.yaml'),
