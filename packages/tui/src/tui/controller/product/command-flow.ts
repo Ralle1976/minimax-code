@@ -1346,7 +1346,7 @@ export class TuiCommandFlow {
           return;
         }
         if (action === 'status') {
-          this.options.permissionModeFlow.showStatus();
+          await this.options.permissionModeFlow.showStatus();
           return;
         }
         const modes = {
@@ -1708,7 +1708,7 @@ export class TuiCommandFlow {
     }
     const currentMode = flow.snapshot().mode;
     if (!currentMode) {
-      flow.showStatus();
+      void flow.showStatus();
       return;
     }
     if (this.permissionModePicker) {
