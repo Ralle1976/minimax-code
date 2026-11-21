@@ -2,7 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { writePrivateConfigFileSync } from "../src/private-config-file.js";
+import {
+  rewritePrivateConfigFileSync,
+  writePrivateConfigFileSync,
+} from "../src/private-config-file.js";
 
 let root: string;
 let file: string;
@@ -82,4 +85,109 @@ describe("private config writes", () => {
     );
     expect(close).toHaveBeenCalledTimes(1);
   });
+});
+
+// Crash-consistent rewrites use the native filesystem on every OS, including
+// Windows. A failed rewrite must never truncate or partially replace the
+// original document.
+describe("private config rewrites", () => {
+  it("replaces content via rename and leaves no temporary file", () => {
+    fs.writeFileSync(file, "logLevel: debug\n# old trailing data\n");
+    rewritePrivateConfigFileSync(file, "logLevel: info\n");
+    expect(fs.readFileSync(file, "utf8")).toBe("logLevel: info\n");
+    expect(fs.readdirSync(root)).toEqual(["config.yaml"]);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it.each(["openSync", "fchmodSync", "writeFileSync", "fsyncSync", "renameSync"] as const)(
+    "keeps the original document and removes the temp file when %s fails",
+    (operation) => {
+      fs.writeFileSync(file, "original");
+      const failure = Object.assign(new Error("synthetic failure"), {
+        code: "EPERM",
+      });
+      vi.spyOn(fs, operation).mockImplementation(() => {
+        throw failure;
+      });
+      expect(() => rewritePrivateConfigFileSync(file, "replacement")).toThrow(
+        failure,
+      );
+      expect(fs.readFileSync(file, "utf8")).toBe("original");
+      expect(fs.readdirSync(root)).toEqual(["config.yaml"]);
+    },
+  );
+
+  it("rethrows the original error with its errno instead of a generic write error", () => {
+    fs.writeFileSync(file, "original");
+    const failure = Object.assign(new Error("synthetic failure"), {
+      code: "EBUSY",
+    });
+    vi.spyOn(fs, "fsyncSync").mockImplementation(() => {
+      throw failure;
+    });
+    let caught: unknown;
+    try {
+      rewritePrivateConfigFileSync(file, "replacement");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(failure);
+    expect((caught as NodeJS.ErrnoException).code).toBe("EBUSY");
+  });
+
+  it("retries a transient Windows rename lock, but not on POSIX", () => {
+    fs.writeFileSync(file, "original");
+    const failure = Object.assign(new Error("synthetic lock"), {
+      code: "EPERM",
+    });
+    const rename = vi.spyOn(fs, "renameSync").mockImplementation(() => {
+      throw failure;
+    });
+    expect(() => rewritePrivateConfigFileSync(file, "replacement")).toThrow(
+      failure,
+    );
+    // win32: initial attempt + 4 retries. POSIX: the retry wrapper is a no-op.
+    expect(rename).toHaveBeenCalledTimes(process.platform === "win32" ? 5 : 1);
+    expect(fs.readFileSync(file, "utf8")).toBe("original");
+    expect(fs.readdirSync(root)).toEqual(["config.yaml"]);
+  });
+
+  it.skipIf(process.platform !== "win32")(
+    "publishes the rewrite once a transient rename lock clears",
+    () => {
+      fs.writeFileSync(file, "original");
+      const rename = fs.renameSync;
+      let attempts = 0;
+      vi.spyOn(fs, "renameSync").mockImplementation((...args) => {
+        attempts += 1;
+        if (attempts < 3) {
+          throw Object.assign(new Error("synthetic lock"), { code: "EPERM" });
+        }
+        return rename(...args);
+      });
+      rewritePrivateConfigFileSync(file, "replacement");
+      expect(attempts).toBe(3);
+      expect(fs.readFileSync(file, "utf8")).toBe("replacement");
+      expect(fs.readdirSync(root)).toEqual(["config.yaml"]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "restricts the temp file before writing its first credential byte",
+    () => {
+      fs.writeFileSync(file, "original");
+      const write = fs.writeFileSync;
+      const modes: number[] = [];
+      vi.spyOn(fs, "writeFileSync").mockImplementation((target, ...args) => {
+        if (typeof target === "number") {
+          modes.push(fs.fstatSync(target).mode & 0o777);
+        }
+        return write(target, ...args);
+      });
+      rewritePrivateConfigFileSync(file, "replacement");
+      expect(modes).toEqual([0o600]);
+    },
+  );
 });
