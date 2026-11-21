@@ -6,11 +6,15 @@
 
 import { MINIMAX_MODELS } from './minimax-model-catalog.js';
 
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
-import { restrictConfigFileSync, writePrivateConfigFileSync } from './private-config-file.js';
+import {
+  backupPrivateConfigFileSync,
+  restrictConfigFileSync,
+  rewritePrivateConfigFileSync,
+} from './private-config-file.js';
 
 import type {
   CustomProvidersConfig,
@@ -273,8 +277,8 @@ export function migrateLegacyByokProvidersOnDisk(
   else delete raw.custom_provider;
   writeLegacyMigrationMarker(raw, marker);
   try {
-    const backupPath = backupConfigForMigration(configPath);
-    writePrivateConfigFileSync(
+    const backupPath = backupPrivateConfigFileSync(configPath, LEGACY_BYOK_BACKUP_PREFIX);
+    rewritePrivateConfigFileSync(
       configPath,
       yaml.dump(raw, { indent: 2, lineWidth: -1, noRefs: true }),
     );
@@ -532,16 +536,6 @@ export function restrictLegacyByokBackups(configPath: string): void {
       }
     }
   }
-}
-
-function backupConfigForMigration(configPath: string): string {
-  const backupPath = path.join(
-    path.dirname(configPath),
-    `${LEGACY_BYOK_BACKUP_PREFIX}${Date.now()}.${randomUUID()}`,
-  );
-  restrictConfigFileSync(configPath);
-  writePrivateConfigFileSync(backupPath, fs.readFileSync(configPath), true);
-  return backupPath;
 }
 
 function readLegacyMigrationMarker(raw: Record<string, unknown>): {

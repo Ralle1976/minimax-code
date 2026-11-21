@@ -4,7 +4,12 @@ import {
   type RunawayGuardSettings,
 } from "./runaway-guard-config.js";
 import fs from "node:fs";
-import { restrictConfigFileSync, writePrivateConfigFileSync } from "./private-config-file.js";
+import {
+  backupPrivateConfigFileSync,
+  restrictConfigFileSync,
+  rewritePrivateConfigFileSync,
+  writePrivateConfigFileSync,
+} from "./private-config-file.js";
 import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
@@ -1617,6 +1622,8 @@ function shouldEnforceManagedProviderProtection(): boolean {
   return !allowsManagedMinimaxProviderOverride();
 }
 
+const MANAGED_PRESET_SYNC_BACKUP_PREFIX = "config.yaml.bak.managed-preset-sync.";
+
 function syncManagedPresetBaseUrl(configPath: string): void {
   if (!isManagedRuntime() || !fs.existsSync(configPath)) {
     return;
@@ -1652,13 +1659,15 @@ function syncManagedPresetBaseUrl(configPath: string): void {
   const originalContent = fs.readFileSync(configPath);
   (options as Record<string, unknown>).baseURL = presetBaseURL;
   try {
-    writePrivateConfigFileSync(
+    backupPrivateConfigFileSync(configPath, MANAGED_PRESET_SYNC_BACKUP_PREFIX);
+    rewritePrivateConfigFileSync(
       configPath,
       yaml.dump(raw, { indent: 2, lineWidth: -1, noRefs: true }),
     );
   } catch (error) {
-    // This on-disk sync is optional, but a failure after truncation is not safe
-    // to hide. Only continue when the original document is still intact.
+    // This on-disk sync is optional. The crash-consistent rewrite leaves the
+    // original intact on failure; still verify before continuing so an
+    // unexpected integrity loss is never hidden.
     let unchanged = false;
     try {
       unchanged = fs.readFileSync(configPath).equals(originalContent);
