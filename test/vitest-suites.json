@@ -133,6 +133,7 @@
       "packages/tui/test/unit/tui-goal-banner.test.ts",
       "packages/tui/test/unit/tui-model-picker.test.ts",
       "packages/tui/test/unit/tui/controller/interaction/input-flow.test.ts",
+      "packages/tui/test/unit/tui/controller/interaction/permission-mode-flow.test.ts",
       "packages/tui/test/unit/tui/controller/projection/visible-presentation.test.ts",
       "packages/local-runtime/test/unit/local-native-tools.test.ts",
       "packages/local-runtime/test/unit/cron/once-time.test.ts",
