@@ -3,9 +3,11 @@
   "suites": {
     "windows": [
       "test/windows-contract.test.mjs",
-      "packages/code-sdk/test/cli-resolution-windows.test.ts"
+      "packages/code-sdk/test/cli-resolution-windows.test.ts",
+      "test/windows-workspace-path.test.mjs"
     ],
     "capability": [
+      "packages/shared/test/unit/windows-working-directory.test.ts",
       "packages/local-runtime-v2/test/integration/compaction-openai-transport.integration.test.ts",
       "packages/local-runtime/test/unit/seed-builtin-shared-dir.test.ts",
       "packages/local-runtime/test/unit/skill-directory-symlinks.test.ts",
