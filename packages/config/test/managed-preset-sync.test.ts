@@ -66,7 +66,7 @@ describe.each([
     });
   });
 
-  it.each(["openSync", "fchmodSync", "ftruncateSync"] as const)(
+  it.each(["openSync", "fchmodSync", "fsyncSync"] as const)(
     "loads the effective preset when %s fails without changing the file",
     (operation) => {
       const failure = Object.assign(new Error(secret), { code: "EPERM" });
@@ -102,21 +102,43 @@ describe.each([
     },
   );
 
-  it("does not hide a failure after the original file has been truncated", () => {
-    const failure = new Error("synthetic write failure");
-    vi.spyOn(fs, "writeFileSync").mockImplementation(() => {
-      throw failure;
+  it("keeps the original config readable when the rewrite fails mid-write", () => {
+    const failure = Object.assign(new Error("synthetic write failure"), {
+      code: "ENOSPC",
+    });
+    // Fail only the rewrite (new preset content); the .bak snapshot of the
+    // original document must still succeed.
+    const write = fs.writeFileSync;
+    vi.spyOn(fs, "writeFileSync").mockImplementation((...args) => {
+      const content = args[1];
+      if (typeof content === "string" && content.includes(presetBaseURL)) {
+        throw failure;
+      }
+      return write(...args);
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(() => load()).toThrow(failure);
-    expect(warn).not.toHaveBeenCalled();
-    expect(fs.readFileSync(file, "utf8")).toBe("");
+    const config = load();
+    expect(config.provider.minimax?.options).toMatchObject({
+      baseURL: presetBaseURL,
+      apiKey: secret,
+    });
+    expect(fs.readFileSync(file, "utf8")).toBe(original);
+    const backups = fs
+      .readdirSync(root)
+      .filter((name) => name.startsWith("config.yaml.bak."));
+    expect(backups).toHaveLength(1);
+    expect(fs.readFileSync(join(root, backups[0]), "utf8")).toBe(original);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("preset baseURL sync skipped"),
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(secret);
   });
 
   it("preserves the write error when the original file cannot be verified", () => {
-    const failure = new Error("synthetic truncate failure");
+    const failure = new Error("synthetic sync failure");
     let failed = false;
-    vi.spyOn(fs, "ftruncateSync").mockImplementation(() => {
+    vi.spyOn(fs, "fsyncSync").mockImplementation(() => {
       failed = true;
       throw failure;
     });
@@ -131,9 +153,9 @@ describe.each([
 
 it("honors the disabled preset synchronization policy", () => {
   setManagedPresetBaseUrlSyncEnabled(false);
-  const truncate = vi.spyOn(fs, "ftruncateSync");
+  const rename = vi.spyOn(fs, "renameSync");
   expect(getConfig().provider.minimax?.options?.baseURL).toBe(presetBaseURL);
-  expect(truncate).not.toHaveBeenCalled();
+  expect(rename).not.toHaveBeenCalled();
   expect(fs.readFileSync(file, "utf8")).toBe(original);
 });
 
@@ -146,7 +168,7 @@ it.each([
     vi.stubEnv("MAVIS_BUILD_ENV", buildEnv);
     // A staging endpoint needs syncing in both prod and test builds.
     fs.writeFileSync(file, original.replace(oldBaseURL, presetBaseURL));
-    vi.spyOn(fs, "ftruncateSync").mockImplementation(() => {
+    vi.spyOn(fs, "fsyncSync").mockImplementation(() => {
       throw new Error("synthetic failure");
     });
     vi.spyOn(console, "warn").mockImplementation(() => {});
