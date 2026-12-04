@@ -71,8 +71,9 @@ const steps = [
     script: "test:policy",
     platforms: ["darwin", "linux"],
   },
-  // Seatbelt sandbox backend; only macOS provides the native helper.
-  { name: "test:sandbox", script: "test:sandbox", platforms: ["darwin"] },
+  // Seatbelt sandbox backend is macOS-only; the mock-based cases run
+  // cross-platform (the real-backend describes gate themselves).
+  { name: "test:sandbox", script: "test:sandbox", platforms: ["darwin", "win32"], windows: true },
   {
     name: "test:release-package",
     command: ['scripts/verify-cli-release.mjs'],
