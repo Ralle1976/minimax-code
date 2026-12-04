@@ -1046,6 +1046,12 @@ test('suite runner pins its locale, preserves gate arguments and canonicalizes W
   writeFileSync(path.join(root, 'node_modules/vitest/cli.cjs'), 'console.log(JSON.stringify({args:process.argv.slice(2),temp:process.env.TEMP,tmp:process.env.TMP,cwd:process.cwd(),lang:process.env.LANG,language:process.env.LANGUAGE,lcAll:process.env.LC_ALL,lcMessages:process.env.LC_MESSAGES,locale:Intl.DateTimeFormat().resolvedOptions().locale})); process.exit(17);');
   const alias = path.join(root, 'temporary-alias');
   symlinkSync(path.join(root, 'temporary'), alias, process.platform === 'win32' ? 'junction' : 'dir');
+  // ICU derives its default locale from the POSIX locale variables, so pinning
+  // them resolves to en-US there. Windows ignores them and uses the user
+  // locale, which no environment variable can override, so the child keeps the
+  // host locale there instead of being pinned to one language.
+  const hostLocale = Intl.DateTimeFormat().resolvedOptions().locale;
+  const expectedLocale = process.platform === 'win32' ? hostLocale : 'en-US';
   for (const platform of ['linux', 'darwin', 'win32']) {
     const preload = path.join(root, 'platform.cjs');
     writeFileSync(preload, `Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });`);
@@ -1076,10 +1082,10 @@ test('suite runner pins its locale, preserves gate arguments and canonicalizes W
         language: child.language,
         lcAll: child.lcAll,
         lcMessages: child.lcMessages,
-        locale: child.locale,
       },
-      { lang: 'C', language: 'C', lcAll: 'C', lcMessages: 'C', locale: 'en-US' },
+      { lang: 'C', language: 'C', lcAll: 'C', lcMessages: 'C' },
     );
+    assert.equal(child.locale, expectedLocale);
   }
 });
 
