@@ -1568,7 +1568,7 @@ describe('LocalPermissionFacade', () => {
     );
 
     it('hard-denies a chained PowerShell delete alias before the off-mode short circuit', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -1580,7 +1580,7 @@ describe('LocalPermissionFacade', () => {
           toolName: 'bash',
           agentName: 'mavis',
           input: {
-            command: String.raw`echo ok && powershell.exe -NoProfile -Command "ri -Recurse C:\Users\16379\project\mock"`,
+            command: String.raw`echo ok && powershell.exe -NoProfile -Command "ri -Recurse C:\Users\demo\project\mock"`,
           },
         });
         expect(r.behavior).toBe('deny');
@@ -1591,16 +1591,16 @@ describe('LocalPermissionFacade', () => {
     });
 
     it.each([
-      String.raw`del /f /q C:\Users\16379\project\old.txt`,
-      String.raw`erase C:\Users\16379\project\stale.log`,
-      String.raw`rmdir /s /q C:\Users\16379\project\cache`,
-      String.raw`rd /s C:\Users\16379\project\build`,
-      String.raw`Remove-Item -Recurse -Force C:\Users\16379\project\output`,
-      String.raw`ri C:\Users\16379\project\old.txt`,
+      String.raw`del /f /q C:\Users\demo\project\old.txt`,
+      String.raw`erase C:\Users\demo\project\stale.log`,
+      String.raw`rmdir /s /q C:\Users\demo\project\cache`,
+      String.raw`rd /s C:\Users\demo\project\build`,
+      String.raw`Remove-Item -Recurse -Force C:\Users\demo\project\output`,
+      String.raw`ri C:\Users\demo\project\old.txt`,
     ])(
       'rewrites the proven top-level Windows native delete subset in off mode: %s',
       async (command) => {
-        const workspaceDir = String.raw`C:\Users\16379\project`;
+        const workspaceDir = String.raw`C:\Users\demo\project`;
         const { facade, dataDir } = freshFacade({
           permissionMode: 'off',
           platform: 'win32',
@@ -1657,7 +1657,7 @@ describe('LocalPermissionFacade', () => {
     );
 
     it('fails closed for a proven native delete when the Windows trash runtime is unavailable', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -1668,7 +1668,7 @@ describe('LocalPermissionFacade', () => {
         const r = await facade.checkPermission({
           toolName: 'bash',
           agentName: 'mavis',
-          input: { command: String.raw`del C:\Users\16379\project\old.txt` },
+          input: { command: String.raw`del C:\Users\demo\project\old.txt` },
         });
         expect(r.behavior).toBe('deny');
         expect(r.reason).toMatch(/mavis-trash|trash.*unavailable|安全删除/i);
@@ -1685,15 +1685,15 @@ describe('LocalPermissionFacade', () => {
     });
 
     it.each([
-      String.raw`del C:\Users\16379\project\*.tmp`,
-      String.raw`Remove-Item -Path C:\Users\16379\project\old.txt`,
+      String.raw`del C:\Users\demo\project\*.tmp`,
+      String.raw`Remove-Item -Path C:\Users\demo\project\old.txt`,
       String.raw`Remove-Item Env:\TEMP`,
-      String.raw`del C:\Users\16379\project\old.txt && echo done`,
-      String.raw`cmd /c "del C:\Users\16379\project\old.txt"`,
+      String.raw`del C:\Users\demo\project\old.txt && echo done`,
+      String.raw`cmd /c "del C:\Users\demo\project\old.txt"`,
     ])(
       'keeps unsupported Windows native delete syntax safety-immune denied: %s',
       async (command) => {
-        const workspaceDir = String.raw`C:\Users\16379\project`;
+        const workspaceDir = String.raw`C:\Users\demo\project`;
         const { facade, dataDir } = freshFacade({
           permissionMode: 'off',
           platform: 'win32',
@@ -1723,7 +1723,7 @@ describe('LocalPermissionFacade', () => {
       try {
         const r = await facade.checkPermission({
           toolName: 'bash',
-          input: { command: String.raw`rm -rf C:\Users\16379\project\mock` },
+          input: { command: String.raw`rm -rf C:\Users\demo\project\mock` },
         });
         expect(r.behavior).toBe('deny');
         expect(r.reason).toMatch(/mavis-trash|trash.*unavailable|安全删除/i);
@@ -1733,7 +1733,7 @@ describe('LocalPermissionFacade', () => {
     });
 
     it('rewrites an in-workspace rm to mavis-trash even when permission mode is off', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -1744,24 +1744,24 @@ describe('LocalPermissionFacade', () => {
         const r = await facade.checkPermission({
           toolName: 'bash',
           agentName: 'mavis',
-          input: { command: String.raw`rm -rf C:\Users\16379\project\mock` },
+          input: { command: String.raw`rm -rf C:\Users\demo\project\mock` },
         });
         expect(r.behavior).toBe('allow');
         expect(r.rewrittenInput?.command).toBe('mavis-trash --');
         expect(readWindowsTrashExecution(r.executionPlan?.effectiveInput)).toEqual({
-          targets: [String.raw`C:\Users\16379\project\mock`],
+          targets: [String.raw`C:\Users\demo\project\mock`],
         });
         expect(r.executionPlan?.transforms).toEqual([
           {
             type: 'recoverable-delete',
-            targets: [String.raw`C:\Users\16379\project\mock`],
+            targets: [String.raw`C:\Users\demo\project\mock`],
           },
         ]);
 
         const bareTrash = await facade.checkPermission({
           toolName: 'bash',
           agentName: 'mavis',
-          input: { command: String.raw`mavis-trash -rf C:\Users\16379\project\mock` },
+          input: { command: String.raw`mavis-trash -rf C:\Users\demo\project\mock` },
         });
         expect(bareTrash.behavior).toBe('deny');
         expect(bareTrash.reason).toContain('bare or non-canonical mavis-trash is untrusted');
@@ -1774,7 +1774,7 @@ describe('LocalPermissionFacade', () => {
     });
 
     it('allows the canonical absolute Windows trash launcher used by rm rewrite', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -1787,7 +1787,7 @@ describe('LocalPermissionFacade', () => {
           toolName: 'bash',
           agentName: 'mavis',
           input: {
-            command: `"${launcherPath}" -rf ${String.raw`C:\Users\16379\project\mock`}`,
+            command: `"${launcherPath}" -rf ${String.raw`C:\Users\demo\project\mock`}`,
           },
         });
         expect(r.behavior).toBe('allow');
@@ -1798,7 +1798,7 @@ describe('LocalPermissionFacade', () => {
     });
 
     it('requires a healthy canonical absolute Windows trash launcher', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -1810,7 +1810,7 @@ describe('LocalPermissionFacade', () => {
           toolName: 'bash',
           agentName: 'mavis',
           input: {
-            command: `"${launcherPath}" -rf ${String.raw`C:\Users\16379\project\mock`}`,
+            command: `"${launcherPath}" -rf ${String.raw`C:\Users\demo\project\mock`}`,
           },
         });
         expect(r.behavior).toBe('deny');
@@ -1821,7 +1821,7 @@ describe('LocalPermissionFacade', () => {
     });
 
     it('does not trust an arbitrary same-named Windows trash launcher', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -1833,7 +1833,7 @@ describe('LocalPermissionFacade', () => {
           toolName: 'bash',
           agentName: 'mavis',
           input: {
-            command: String.raw`C:\Users\16379\Downloads\mavis-trash.cmd -rf C:\Users\16379\project\mock`,
+            command: String.raw`C:\Users\demo\Downloads\mavis-trash.cmd -rf C:\Users\demo\project\mock`,
           },
         });
         expect(r.behavior).toBe('deny');
@@ -1845,7 +1845,7 @@ describe('LocalPermissionFacade', () => {
     });
 
     it('does not trust a bare mavis-trash.cmd resolved from the current directory', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -1856,7 +1856,7 @@ describe('LocalPermissionFacade', () => {
         const r = await facade.checkPermission({
           toolName: 'bash',
           agentName: 'mavis',
-          input: { command: String.raw`mavis-trash.cmd -rf C:\Users\16379\project\mock` },
+          input: { command: String.raw`mavis-trash.cmd -rf C:\Users\demo\project\mock` },
         });
         expect(r.behavior).toBe('deny');
         expect(r.reason).toContain('bare or non-canonical mavis-trash is untrusted');
@@ -1867,11 +1867,11 @@ describe('LocalPermissionFacade', () => {
     });
 
     it.each([
-      String.raw`cmd /c "mavis-trash -- C:\Users\16379\project\mock"`,
-      String.raw`powershell.exe -NoProfile -Command "mavis-trash -- C:\Users\16379\project\mock"`,
+      String.raw`cmd /c "mavis-trash -- C:\Users\demo\project\mock"`,
+      String.raw`powershell.exe -NoProfile -Command "mavis-trash -- C:\Users\demo\project\mock"`,
       String.raw`cmd /c "mavis-trash -rf .\mock"`,
     ])('does not trust bare mavis-trash after wrapper expansion: %s', async (command) => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -1927,7 +1927,7 @@ describe('LocalPermissionFacade', () => {
     });
 
     it('allows a wrapped canonical absolute Windows trash launcher', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -1940,7 +1940,7 @@ describe('LocalPermissionFacade', () => {
           toolName: 'bash',
           agentName: 'mavis',
           input: {
-            command: `cmd /c "\"${launcherPath}\" -- ${String.raw`C:\Users\16379\project\mock`}"`,
+            command: `cmd /c "\"${launcherPath}\" -- ${String.raw`C:\Users\demo\project\mock`}"`,
           },
         });
         expect(r.behavior).toBe('allow');
@@ -1950,7 +1950,7 @@ describe('LocalPermissionFacade', () => {
     });
 
     it('does not let a canonical launcher authorize a following bare trash command', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -1963,7 +1963,7 @@ describe('LocalPermissionFacade', () => {
           toolName: 'bash',
           agentName: 'mavis',
           input: {
-            command: `"${launcherPath}" -- ${String.raw`C:\Users\16379\project\a`} && mavis-trash.cmd -- ${String.raw`C:\Users\16379\project\b`}`,
+            command: `"${launcherPath}" -- ${String.raw`C:\Users\demo\project\a`} && mavis-trash.cmd -- ${String.raw`C:\Users\demo\project\b`}`,
           },
         });
         expect(r.behavior).toBe('deny');
@@ -1989,7 +1989,7 @@ describe('LocalPermissionFacade', () => {
     ])(
       'does not let a canonical launcher authorize a following non-trash delete segment: %s',
       async (tail) => {
-        const workspaceDir = String.raw`C:\Users\16379\project`;
+        const workspaceDir = String.raw`C:\Users\demo\project`;
         const { facade, dataDir } = freshFacade({
           permissionMode: 'off',
           platform: 'win32',
@@ -2002,7 +2002,7 @@ describe('LocalPermissionFacade', () => {
             toolName: 'bash',
             agentName: 'mavis',
             input: {
-              command: `"${launcherPath}" -- ${String.raw`C:\Users\16379\project\a`} && ${tail}`,
+              command: `"${launcherPath}" -- ${String.raw`C:\Users\demo\project\a`} && ${tail}`,
             },
           });
           expect(r.behavior).toBe('deny');
@@ -2013,7 +2013,7 @@ describe('LocalPermissionFacade', () => {
     );
 
     it('hard-denies a wrapped rm that cannot be safely rewritten', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -2024,7 +2024,7 @@ describe('LocalPermissionFacade', () => {
         const r = await facade.checkPermission({
           toolName: 'bash',
           agentName: 'mavis',
-          input: { command: String.raw`cmd /c "rm -rf C:\Users\16379\project\mock"` },
+          input: { command: String.raw`cmd /c "rm -rf C:\Users\demo\project\mock"` },
         });
         expect(r.behavior).toBe('deny');
         expect(r.reason).toMatch(/wrapped|rewrite|permanent delete/i);
@@ -2040,7 +2040,7 @@ describe('LocalPermissionFacade', () => {
     it.each([String.raw`move .\source .\renamed`, String.raw`mv .\source .\renamed`])(
       'allows an in-workspace Windows move in off mode: %s',
       async (command) => {
-        const workspaceDir = String.raw`C:\Users\16379\project`;
+        const workspaceDir = String.raw`C:\Users\demo\project`;
         const { facade, dataDir } = freshFacade({
           permissionMode: 'off',
           platform: 'win32',
@@ -2061,12 +2061,12 @@ describe('LocalPermissionFacade', () => {
     );
 
     it.each([
-      String.raw`powershell.exe -NoProfile -Command "ri -Recurse C:\Users\16379\project\mock"`,
-      String.raw`powershell.exe -NoProfile -Command "remove -r C:\Users\16379\project\mock"`,
+      String.raw`powershell.exe -NoProfile -Command "ri -Recurse C:\Users\demo\project\mock"`,
+      String.raw`powershell.exe -NoProfile -Command "remove -r C:\Users\demo\project\mock"`,
     ])(
       'hard-denies a PowerShell delete alias before the off-mode short circuit: %s',
       async (command) => {
-        const workspaceDir = String.raw`C:\Users\16379\project`;
+        const workspaceDir = String.raw`C:\Users\demo\project`;
         const { facade, dataDir } = freshFacade({
           permissionMode: 'off',
           platform: 'win32',
@@ -2088,7 +2088,7 @@ describe('LocalPermissionFacade', () => {
     );
 
     it('hard-denies protected Windows paths before the off-mode short circuit', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -2110,7 +2110,7 @@ describe('LocalPermissionFacade', () => {
     });
 
     it('hard-denies a protected Windows redirection target before the off-mode short circuit', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -2130,7 +2130,7 @@ describe('LocalPermissionFacade', () => {
     });
 
     it('hard-denies a quoted protected Windows redirection target', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -2150,7 +2150,7 @@ describe('LocalPermissionFacade', () => {
     });
 
     it('hard-denies a PowerShell Set-Content write into a protected Windows path', async () => {
-      const workspaceDir = String.raw`C:\Users\16379\project`;
+      const workspaceDir = String.raw`C:\Users\demo\project`;
       const { facade, dataDir } = freshFacade({
         permissionMode: 'off',
         platform: 'win32',
@@ -2179,7 +2179,7 @@ describe('LocalPermissionFacade', () => {
     ])(
       'hard-denies other common PowerShell writes into a protected Windows path: %s',
       async (command) => {
-        const workspaceDir = String.raw`C:\Users\16379\project`;
+        const workspaceDir = String.raw`C:\Users\demo\project`;
         const { facade, dataDir } = freshFacade({
           permissionMode: 'off',
           platform: 'win32',
@@ -2221,7 +2221,7 @@ describe('LocalPermissionFacade', () => {
     ])(
       'hard-denies PowerShell braced env var writes to a protected Windows path: %s',
       async (command) => {
-        const workspaceDir = String.raw`C:\Users\16379\project`;
+        const workspaceDir = String.raw`C:\Users\demo\project`;
         const { facade, dataDir } = freshFacade({
           permissionMode: 'off',
           platform: 'win32',
@@ -2254,7 +2254,7 @@ describe('LocalPermissionFacade', () => {
     ])(
       'hard-denies a redirect to a protected Windows path buried in a chained wrapper: %s',
       async (command) => {
-        const workspaceDir = String.raw`C:\Users\16379\project`;
+        const workspaceDir = String.raw`C:\Users\demo\project`;
         const { facade, dataDir } = freshFacade({
           permissionMode: 'off',
           platform: 'win32',
@@ -2282,7 +2282,7 @@ describe('LocalPermissionFacade', () => {
     ])(
       'hard-denies a protected Windows target expressed without a literal absolute path: %s',
       async (command) => {
-        const workspaceDir = String.raw`C:\Users\16379\project`;
+        const workspaceDir = String.raw`C:\Users\demo\project`;
         const { facade, dataDir } = freshFacade({
           permissionMode: 'off',
           platform: 'win32',
@@ -2318,12 +2318,12 @@ describe('LocalPermissionFacade', () => {
     });
 
     it.each([
-      String.raw`copy C:\Users\16379\project\fixture.txt C:\Windows\System32\fixture.txt`,
-      String.raw`cp C:\Users\16379\project\fixture.txt C:\Program Files\Example\fixture.txt`,
+      String.raw`copy C:\Users\demo\project\fixture.txt C:\Windows\System32\fixture.txt`,
+      String.raw`cp C:\Users\demo\project\fixture.txt C:\Program Files\Example\fixture.txt`,
     ])(
       'hard-denies a protected Windows write target after an absolute source in off mode: %s',
       async (command) => {
-        const workspaceDir = String.raw`C:\Users\16379\project`;
+        const workspaceDir = String.raw`C:\Users\demo\project`;
         const { facade, dataDir } = freshFacade({
           permissionMode: 'off',
           platform: 'win32',
