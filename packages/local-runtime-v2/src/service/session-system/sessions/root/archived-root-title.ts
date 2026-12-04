@@ -1,3 +1,5 @@
+import { getProductLocaleOverride } from '@mavis/shared/runtime-i18n';
+
 const DEFAULT_ROOT_TITLE = 'Main';
 
 export const ARCHIVE_TITLE_RECENT_MESSAGE_LIMIT = 30;
@@ -32,6 +34,8 @@ export function archivedRootPrefix(locale: string | undefined): string {
 }
 
 export function resolveArchiveTitleLocale(): string {
+  const productLocale = getProductLocaleOverride();
+  if (productLocale) return productLocale;
   const electronLocale = process.env.MAVIS_ELECTRON_LOCALE?.trim();
   if (electronLocale === 'en' || electronLocale === 'zh') return electronLocale;
   return Intl.DateTimeFormat().resolvedOptions().locale || 'en';

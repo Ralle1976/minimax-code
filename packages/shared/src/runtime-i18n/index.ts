@@ -15,6 +15,18 @@ const RUNTIME_TRANSLATIONS: Readonly<Record<RuntimeLocale, RuntimeTranslations>>
 };
 
 /**
+ * Explicit product-level locale override, if the host set one.
+ *
+ * Subsystems compose this ahead of their host-locale chain so one process
+ * never renders two languages at once; it wins over shell-provided locales
+ * because it names the language the whole process should speak.
+ */
+export function getProductLocaleOverride(): string | undefined {
+  const override = process.env.MCODE_LOCALE?.trim();
+  return override || undefined;
+}
+
+/**
  * Locale the product renders in for this run.
  *
  * `MCODE_LOCALE` overrides the host locale so deterministic runs keep one
@@ -22,7 +34,7 @@ const RUNTIME_TRANSLATIONS: Readonly<Record<RuntimeLocale, RuntimeTranslations>>
  * Windows, where Node derives it from the operating system instead.
  */
 export function resolveProductLocale(): string {
-  const override = process.env.MCODE_LOCALE?.trim();
+  const override = getProductLocaleOverride();
   if (override) return override;
   try {
     return Intl.DateTimeFormat().resolvedOptions().locale || DEFAULT_RUNTIME_LOCALE;

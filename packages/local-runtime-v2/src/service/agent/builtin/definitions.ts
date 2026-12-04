@@ -3,6 +3,7 @@ import {
   type AgentCapabilityConfig,
   type ResolvedAgentCapabilities,
 } from '@mavis/config';
+import { getProductLocaleOverride } from '@mavis/shared/runtime-i18n';
 
 import type {
   AgentAppMode,
@@ -115,7 +116,9 @@ export function toSurfaceRenderInput(input: BuiltinSurfaceRenderInput): BuiltinR
 }
 
 export function defaultLocale(): string {
-  return Intl.DateTimeFormat().resolvedOptions().locale || 'en';
+  return (
+    getProductLocaleOverride() || Intl.DateTimeFormat().resolvedOptions().locale || 'en'
+  );
 }
 
 export function canonicalBuiltinName(name: string): string {
