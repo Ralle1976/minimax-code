@@ -548,10 +548,6 @@ footer a {
   .intro {
     text-align: center;
   }
-  .intro .eyebrow,
-  .intro .description {
-    display: none;
-  }
   .eyebrow {
     justify-content: center;
     font-size: 9px;
