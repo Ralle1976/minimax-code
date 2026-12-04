@@ -76,6 +76,13 @@ main {
   width: min(1160px, 90vw);
   margin: 48px auto 32px;
 }
+/* Two columns squeeze the headline below ~900px and break "Small friend."
+   onto two lines. Stack earlier so the hero keeps its intended shape. */
+@media (max-width: 900px) {
+  main {
+    grid-template-columns: 1fr;
+  }
+}
 .eyebrow {
   font-size: 11px;
   letter-spacing: 1.5px;
@@ -89,7 +96,9 @@ main {
   color: var(--blue);
 }
 h1 {
-  font-size: clamp(54px, 6.4vw, 91px);
+  /* The hero column stops at 557px, so a larger cap breaks "Small friend."
+     onto two lines and leaves "Small" alone above them. */
+  font-size: clamp(54px, 6.4vw, 82px);
   letter-spacing: -5px;
   line-height: 1.02;
   margin: 23px 0 27px;
