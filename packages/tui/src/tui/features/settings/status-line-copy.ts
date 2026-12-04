@@ -1,4 +1,4 @@
-import { getRuntimeLocaleLanguage } from '@mavis/shared/runtime-i18n';
+import { getRuntimeLocaleLanguage, resolveProductLocale } from '@mavis/shared/runtime-i18n';
 import type { TuiStatusLineItem } from '../../shell/status-line-items.js';
 
 const en = {
@@ -57,9 +57,7 @@ const descriptions: Record<Exclude<TuiStatusLineItem, 'build-mode'>, readonly [s
 };
 
 function isChinese(locale?: string): boolean {
-  return (
-    getRuntimeLocaleLanguage(locale ?? Intl.DateTimeFormat().resolvedOptions().locale) === 'zh'
-  );
+  return getRuntimeLocaleLanguage(locale ?? resolveProductLocale()) === 'zh';
 }
 
 export function statusLineText(key: keyof typeof en, locale?: string): string {

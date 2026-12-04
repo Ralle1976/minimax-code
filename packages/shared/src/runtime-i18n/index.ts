@@ -14,6 +14,23 @@ const RUNTIME_TRANSLATIONS: Readonly<Record<RuntimeLocale, RuntimeTranslations>>
   'zh-Hans': ZH_HANS_RUNTIME_TRANSLATIONS,
 };
 
+/**
+ * Locale the product renders in for this run.
+ *
+ * `MCODE_LOCALE` overrides the host locale so deterministic runs keep one
+ * language: POSIX locale variables do not change the ICU default locale on
+ * Windows, where Node derives it from the operating system instead.
+ */
+export function resolveProductLocale(): string {
+  const override = process.env.MCODE_LOCALE?.trim();
+  if (override) return override;
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().locale || DEFAULT_RUNTIME_LOCALE;
+  } catch {
+    return DEFAULT_RUNTIME_LOCALE;
+  }
+}
+
 /** Extract the canonical language subtag from a BCP 47 locale. */
 export function getRuntimeLocaleLanguage(locale?: string | null): string {
   const candidate = locale?.trim().replace(/_/gu, '-');
