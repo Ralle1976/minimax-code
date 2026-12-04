@@ -12,8 +12,7 @@
   },
   "knip": {
     "entry": [
-      "src/index.ts!",
-      "scripts/render-tui-gallery.ts!"
+      "src/index.ts!"
     ],
     "project": [
       "src/**/*.ts!"
