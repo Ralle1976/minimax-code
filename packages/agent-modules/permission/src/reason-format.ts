@@ -141,6 +141,12 @@ function formatSubcommandSummary(
     : `${prefix}: bash subcommand decision for "${command}". ${detail}`;
 }
 
+/** The summary already names the action, so a repeated label in the detail reads as noise. */
+function stripActionLabel(text: string, label: string, lang: Lang): string {
+  const prefix = lang === 'zh' ? `${label}：` : `${label}: `;
+  return text.startsWith(prefix) ? text.slice(prefix.length) : text;
+}
+
 function formatRuleDecisionReason(rule: PermissionRule, lang: Lang): string {
   const behavior = rule.ruleBehavior;
   const action = ACTION_LABEL[lang][behavior];
@@ -187,8 +193,12 @@ function formatSubcommandDecisionReason(
   const first = entries[0];
   if (!first) return EMPTY_BASH_REASON[lang];
   const [command, result] = first;
-  const detail = formatDecisionReason(result.reason, result.behavior, lang);
   const prefix = ACTION_LABEL[lang][result.behavior];
+  const detail = stripActionLabel(
+    formatDecisionReason(result.reason, result.behavior, lang),
+    prefix,
+    lang,
+  );
   return formatSubcommandSummary(prefix, command, detail, lang);
 }
 

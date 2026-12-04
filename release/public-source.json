@@ -300,6 +300,7 @@
     "packages/agent-modules/permission/test/unit/permission/bash-policy-regressions.test.ts",
     "packages/agent-modules/permission/test/unit/permission/cloud-classify-client.test.ts",
     "packages/agent-modules/permission/test/unit/permission/native-delete.test.ts",
+    "packages/agent-modules/permission/test/unit/permission/reason-format.test.ts",
     "packages/agent-modules/permission/test/unit/permission/tools/bash-safety-scan.test.ts",
     "packages/agent-modules/permission/test/unit/permission/tools/bash-split.test.ts",
     "packages/agent-modules/permission/test/unit/permission/tools/fs-permission-runtime-read.test.ts",
