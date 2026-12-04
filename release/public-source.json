@@ -3059,6 +3059,7 @@
     "packages/shared/src/watch-interval.ts",
     "packages/shared/src/web-source-evidence.ts",
     "packages/shared/src/windows-file-system.ts",
+    "packages/shared/test/unit/runtime-locale.test.ts",
     "packages/shared/test/unit/turn-message-kind.test.ts",
     "packages/tui/CHANGELOG.md",
     "packages/tui/CHANGELOG.zh-CN.md",

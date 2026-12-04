@@ -20,10 +20,15 @@ const environment = { ...process.env };
 // language and cover localized rendering through explicit locale inputs. Pin
 // every locale source before Vitest starts so both workers and subprocesses are
 // deterministic on developer machines and in CI.
+// POSIX locale variables do not change the ICU default locale on Windows: Node
+// derives it from the operating system there, so LANG=C alone would leave a
+// German or Chinese host rendering localized product copy. MCODE_LOCALE is the
+// product-level pin the runtime honors on every platform.
 environment.LANG = "C";
 environment.LANGUAGE = "C";
 environment.LC_ALL = "C";
 environment.LC_MESSAGES = "C";
+environment.MCODE_LOCALE = "en";
 if (process.platform === "win32") {
   environment.TEMP = environment.TMP = realpathSync.native(tmpdir());
 }

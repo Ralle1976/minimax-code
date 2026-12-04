@@ -1043,7 +1043,7 @@ test('suite runner pins its locale, preserves gate arguments and canonicalizes W
     copyFileSync(new URL(`../${file}`, import.meta.url), path.join(root, file));
   writeFileSync(path.join(root, 'test/vitest-suites.json'), JSON.stringify({ suites: { fixture: ['test/example.test.ts'] } }));
   writeFileSync(path.join(root, 'node_modules/vitest/package.json'), JSON.stringify({ bin: { vitest: 'cli.cjs' } }));
-  writeFileSync(path.join(root, 'node_modules/vitest/cli.cjs'), 'console.log(JSON.stringify({args:process.argv.slice(2),temp:process.env.TEMP,tmp:process.env.TMP,cwd:process.cwd(),lang:process.env.LANG,language:process.env.LANGUAGE,lcAll:process.env.LC_ALL,lcMessages:process.env.LC_MESSAGES,locale:Intl.DateTimeFormat().resolvedOptions().locale})); process.exit(17);');
+  writeFileSync(path.join(root, 'node_modules/vitest/cli.cjs'), 'console.log(JSON.stringify({args:process.argv.slice(2),temp:process.env.TEMP,tmp:process.env.TMP,cwd:process.cwd(),lang:process.env.LANG,language:process.env.LANGUAGE,lcAll:process.env.LC_ALL,lcMessages:process.env.LC_MESSAGES,productLocale:process.env.MCODE_LOCALE,locale:Intl.DateTimeFormat().resolvedOptions().locale})); process.exit(17);');
   const alias = path.join(root, 'temporary-alias');
   symlinkSync(path.join(root, 'temporary'), alias, process.platform === 'win32' ? 'junction' : 'dir');
   for (const platform of ['linux', 'darwin', 'win32']) {
@@ -1057,6 +1057,7 @@ test('suite runner pins its locale, preserves gate arguments and canonicalizes W
         LANGUAGE: 'zh_CN:zh',
         LC_ALL: 'zh_CN.UTF-8',
         LC_MESSAGES: 'zh_CN.UTF-8',
+        MCODE_LOCALE: 'zh-CN',
         TEMP: alias,
         TMP: alias,
         TMPDIR: alias,
@@ -1076,10 +1077,15 @@ test('suite runner pins its locale, preserves gate arguments and canonicalizes W
         language: child.language,
         lcAll: child.lcAll,
         lcMessages: child.lcMessages,
-        locale: child.locale,
+        productLocale: child.productLocale,
       },
-      { lang: 'C', language: 'C', lcAll: 'C', lcMessages: 'C', locale: 'en-US' },
+      { lang: 'C', language: 'C', lcAll: 'C', lcMessages: 'C', productLocale: 'en' },
     );
+    // Node derives the ICU default locale from the operating system on Windows,
+    // so POSIX locale variables cannot pin it there. The product locale above
+    // is the pin the runtime honors on every platform, and the POSIX pins still
+    // decide the ICU default everywhere else.
+    if (process.platform !== 'win32') assert.equal(child.locale, 'en-US');
   }
 });
 
