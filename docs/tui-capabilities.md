@@ -137,6 +137,15 @@ remains available at any time. Apply changes by restarting MCode.
 
 ## Local Bash execution
 
+The tool is named Bash for continuity, but it runs the host's local shell. On
+POSIX hosts that is Bash or sh. On Windows it is PowerShell — PowerShell 7
+(`pwsh`) when it is installed, otherwise Windows PowerShell 5.1 — and Bash only
+when the host selects it as a fallback. The resolved shell is reported to the
+model on every turn together with the syntax rules for that shell, so a Windows
+Session uses PowerShell quoting and `$env:VAR` instead of Bash redirection.
+Ask for a command by its name rather than by its shell, and expect a Windows
+Session to need `Select-String` where a POSIX Session uses `grep`.
+
 When the current turn includes native `task_output`, foreground Bash waits up to
 60 seconds before returning the same command's background task ID. Its total
 command timeout defaults to 600 seconds and is capped at 600 seconds; a shorter
