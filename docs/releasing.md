@@ -70,7 +70,7 @@ This workflow does not publish to the npm registry or change the official instal
 
 ## Source previews
 
-The current source target is MiniMax Code 0.6.3. Workspace and local-build manifests remain `private: true` to prevent accidental npm publication, except `@minimax-ai/code-sdk`. That package is public. Publish it only as the tarball checked by `packages/code-sdk` `release:check` (see `packages/code-sdk/RELEASING.md`). Its `prepublishOnly` script rejects `npm publish` run in the package directory. A source release, npm package, and installer are separate artifacts with separate verification.
+The current source target is MiniMax Code 0.7.2. Workspace and local-build manifests remain `private: true` to prevent accidental npm publication, except `@minimax-ai/code-sdk`. That package is public. Publish it only as the tarball checked by `packages/code-sdk` `release:check` (see `packages/code-sdk/RELEASING.md`). Its `prepublishOnly` script rejects `npm publish` run in the package directory. A source release, npm package, and installer are separate artifacts with separate verification.
 
 ## Prepare a release
 
@@ -82,6 +82,39 @@ The current source target is MiniMax Code 0.6.3. Workspace and local-build manif
 6. Record the source commit, archive SHA-256, inventory digest, verification results, reviewer, and known limits. Keep scan reports, account data, and private review material outside the repository.
 
 Before npm or installer distribution, separately validate the published package name and version, update behavior, native dependencies, installation scripts, and bundled license texts. Source verification does not cover those release channels.
+
+## Release readiness checklist
+
+Use this list as the go/no-go gate for a CLI release. Every required row must be green on the selected revision. Record a row that cannot be run as NOT RUN with its reason instead of leaving it open.
+
+### Selected revision
+
+- [ ] A reviewed commit on `main` is selected and the working tree is clean.
+- [ ] The root and TUI versions are equal and match the intended release version.
+- [ ] The release dry run reports the expected tag, branch, and base, and leaves the tree and refs unchanged:
+      `pnpm release:cli --version <version> --dry-run`.
+- [ ] `packages/tui/CHANGELOG.md` records the released version and its user-visible changes.
+
+### Verification evidence
+
+- [ ] `pnpm verify` passes from a clean checkout of the selected revision; keep the report outside the repository.
+- [ ] `Source verification` passed on the selected revision for every matrix entry.
+- [ ] `Release audit` passed on the selected revision.
+- [ ] `Node compatibility` passed on the selected revision for every supported platform and Node version.
+- [ ] `Source candidate` produced a candidate artifact for the selected revision.
+- [ ] The revision, candidate receipt, archive SHA-256, inventory digest, reviewer, and known limits are recorded.
+
+### Distribution channels
+
+- [ ] The installation archive builds and installs from the selected revision:
+      `node scripts/package-cli-release.mjs <tag> <output>` followed by `pnpm verify --profile package`.
+- [ ] Every supported installation receipt in the release reports matches that archive and revision.
+- [ ] Publication runs only through the tag-triggered workflow, and the draft is inspected before it becomes public.
+
+### Known limits
+
+- [ ] Rows that cannot be run on the selected revision are listed as NOT RUN with the reason.
+- [ ] Platform coverage gaps, including paused matrix entries, are stated in the release notes.
 
 ## Automated source candidates
 
