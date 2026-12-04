@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +42,13 @@ try {
     '--allow-scripts=better-sqlite3', '--no-audit', '--no-fund', archive],
   { cwd: home, env, stdio: 'inherit', timeout: 300000 });
   const installed = path.join(prefix, 'lib/node_modules/@minimax-ai/code');
+  // The TUI opens the packaged changelog from beside cli.js. A release without
+  // it makes /changelog report a missing package in every install.
+  for (const name of ['CHANGELOG.md', 'CHANGELOG.zh-CN.md']) {
+    const packaged = path.join(installed, name);
+    assert.ok(existsSync(packaged), `${name} is missing from the release archive`);
+    assert.ok(readFileSync(packaged, 'utf8').trim().length > 0, `${name} is empty in the release archive`);
+  }
   const release = JSON.parse(readFileSync(path.join(installed, 'release.json'), 'utf8'));
   assert.equal(release.version, version);
   assert.equal(release.tag, process.env.MCODE_RELEASE_TAG);

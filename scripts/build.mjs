@@ -5,6 +5,7 @@ import {
   mkdirSync,
   rmSync,
   cpSync,
+  copyFileSync,
   chmodSync,
   writeFileSync,
 } from "node:fs";
@@ -121,6 +122,10 @@ for (const name of ["configs", "native"])
   cpSync(path.join(root, "packages/tui", name), path.join(outdir, name), {
     recursive: true,
   });
+// The packaged TUI reads the changelog from beside cli.js. Without these files
+// every install reports a missing package when /changelog runs.
+for (const name of ["CHANGELOG.md", "CHANGELOG.zh-CN.md"])
+  copyFileSync(path.join(root, "packages/tui", name), path.join(outdir, name));
 for (const name of ["seccomp", "srt-win", "java-proxy-agent"]) {
   cpSync(
     path.join(root, "third_party/sandbox-runtime/vendor", name),
