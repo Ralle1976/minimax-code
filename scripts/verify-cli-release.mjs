@@ -2,20 +2,31 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { versionFromTag } from './lib/cli-release.mjs';
+import {
+  assertPackagePlatform,
+  cliLauncherInvocation,
+  failedInstallReport,
+  installedPackageRoot,
+  npmInstallCommand,
+  removeTemporaryDirectory,
+  writeInstallReport,
+} from './lib/cli-release-install.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const version = versionFromTag(process.env.MCODE_RELEASE_TAG);
 if (!process.env.MCODE_RELEASE_ARCHIVE) throw new Error('MCODE_RELEASE_ARCHIVE is required.');
-if (!['linux', 'darwin'].includes(process.platform)) throw new Error('Package validation currently supports Linux and macOS.');
+assertPackagePlatform(process.platform);
 const archive = path.resolve(process.env.MCODE_RELEASE_ARCHIVE);
 const sha256 = createHash('sha256').update(readFileSync(archive)).digest('hex');
 assert.equal(readFileSync(`${archive}.sha256`, 'utf8'), `${sha256}  ${path.basename(archive)}\n`, 'Release archive checksum mismatch');
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+const reportDir = process.env.MCODE_VERIFY_REPORT_DIR;
+const report = { version, revision, sha256, platform: process.platform, arch: process.arch, node: process.version };
 const temporary = mkdtempSync(path.join(tmpdir(), 'mcode-package-install-'));
 try {
   // No global install or real user profile is modified. Dependencies and the
@@ -37,16 +48,25 @@ try {
   });
   delete env.NODE_PATH;
   delete env.NODE_OPTIONS;
-  execFileSync('npm', ['install', '--global', '--prefix', prefix,
-    '--registry=https://registry.npmjs.org/', '--include=optional', '--ignore-scripts=false',
-    '--allow-scripts=better-sqlite3', '--no-audit', '--no-fund', archive],
-  { cwd: home, env, stdio: 'inherit', timeout: 300000 });
-  const installed = path.join(prefix, 'lib/node_modules/@minimax-ai/code');
+  const install = npmInstallCommand({
+    platform: process.platform,
+    execPath: process.execPath,
+    npmArgs: [
+      'install', '--global', '--prefix', prefix,
+      '--registry=https://registry.npmjs.org/', '--include=optional', '--ignore-scripts=false',
+      '--allow-scripts=better-sqlite3', '--no-audit', '--no-fund', archive,
+    ],
+  });
+  execFileSync(install.command, install.args,
+    { cwd: home, env, stdio: 'inherit', timeout: 300000 });
+  const installed = installedPackageRoot(prefix, process.platform);
   const release = JSON.parse(readFileSync(path.join(installed, 'release.json'), 'utf8'));
   assert.equal(release.version, version);
   assert.equal(release.tag, process.env.MCODE_RELEASE_TAG);
   assert.equal(release.revision, revision);
-  const result = execFileSync(path.join(prefix, 'bin/mcode'), ['--version'], { cwd: home, env, encoding: 'utf8', timeout: 30000 });
+  const launcher = cliLauncherInvocation({ prefix, platform: process.platform });
+  const result = execFileSync(launcher.command, launcher.args,
+    { cwd: home, env, encoding: 'utf8', timeout: 30000, ...launcher.options });
   assert.equal(result.trim(), version);
   const require = createRequire(path.join(installed, 'package.json'));
   const Database = require('better-sqlite3');
@@ -56,13 +76,13 @@ try {
   execFileSync(process.execPath, ['--test', 'test/smoke.test.mjs', 'test/byok.test.mjs'], {
     cwd: root, env: { ...env, MCODE_TEST_CLI: path.join(installed, 'cli.js') }, stdio: 'inherit', timeout: 240000,
   });
-  if (process.env.MCODE_VERIFY_REPORT_DIR) {
-    mkdirSync(process.env.MCODE_VERIFY_REPORT_DIR, { recursive: true });
-    writeFileSync(path.join(process.env.MCODE_VERIFY_REPORT_DIR, 'package-install.json'), JSON.stringify({
-      status: 'PASS', version, revision, sha256, platform: process.platform, arch: process.arch, node: process.version,
-    }, null, 2) + '\n');
-  }
+  if (reportDir) writeInstallReport(reportDir, { status: 'PASS', ...report });
   console.log(`Verified npm installation of ${path.basename(archive)} (${sha256}).`);
+} catch (error) {
+  // Supervisors read the report even on failure; the error text identifies
+  // the step (checksum, install, launcher, runtime, or smoke) that failed.
+  if (reportDir) writeInstallReport(reportDir, failedInstallReport(report, error));
+  throw error;
 } finally {
-  rmSync(temporary, { recursive: true, force: true });
+  await removeTemporaryDirectory(temporary);
 }

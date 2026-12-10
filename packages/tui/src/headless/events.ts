@@ -85,6 +85,10 @@ export class ExecEventProjector {
   complete(result: ExecResult): ExecEvent[] {
     if (this.completed) throw new Error('exec.completed was projected more than once.');
     this.completed = true;
+    // Stamp the lazily-collapsed startup batch before the terminal event so
+    // sequence numbers stay monotonic in emission order even when complete()
+    // is the first and only projection call of a run.
+    const startup = this.ensureStarted();
     const terminal: ExecEvent =
       result.status === 'succeeded'
         ? this.event({
@@ -107,7 +111,7 @@ export class ExecEventProjector {
             durationMs: result.durationMs,
           });
     return [
-      ...this.ensureStarted(),
+      ...startup,
       terminal,
       ...(result.modelReplacement
         ? [this.event({ type: 'model.replaced', ...result.modelReplacement })]
