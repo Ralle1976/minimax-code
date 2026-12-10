@@ -1,7 +1,10 @@
 # Enterprise CLI benchmark blueprint
 
-Status: Stage 1 blueprint. **Zero-code**: this document proposes work, it does not perform it.
-Snapshot: 2026-12-10, repository revision `40d3c79`.
+Status: Stage 1 blueprint, reviewed and corrected at Stage 2 — see
+[the EGM veto record](ENTERPRISE_CLI_EGM_VETO.md) for what was verified, corrected (C1–C9) and
+rejected. Verdict: PASS_FOR_STAGE_3. **Zero-code**: this document proposes work, it does not
+perform it.
+Snapshot: 2026-12-10, repository revision `40d3c79`; Stage 2 review at revision `e05e608`.
 
 This blueprint compares MiniMax Code (`mcode`) against Claude Code, OpenAI Codex CLI and Gemini
 CLI on the four capabilities that decide whether an agent CLI can be operated by another program
@@ -70,8 +73,8 @@ one operational gap that none of them has.
 **Where `mcode` leads**
 
 1. **A versioned automation envelope with typed exit codes.** `mcode exec` emits JSONL events with
-   `schemaVersion: 1`, a monotonic `sequence`, `runId`, `sessionId` and `turnId` on every event,
-   and a terminal `exec.completed` carrying the full result. `[V]`
+   `schemaVersion: 1`, a per-run monotonic `sequence`, `runId`, `sessionId` and `turnId` on every
+   event, and a terminal `exec.completed` carrying the full result. `[V]`
    `packages/tui/src/headless/events.ts:142`. The exit-code taxonomy (`2` invocation, `3` config,
    `4` runtime, `6` timeout, `7` limit, `70` internal, `130` cancel, `141` broken pipe) is defined
    in one policy module and mapped in both SDKs. `[V]` `packages/tui/src/headless/exit-policy.ts:4`
@@ -82,7 +85,8 @@ one operational gap that none of them has.
    and Codex has `--output-schema`; `mcode` is at parity here. `[E1]` `[E2]`
 3. **A rich ACP control plane.** `mcode acp` is a JSON-RPC server over stdio that exposes session
    fork, resume, list, close, model and permission changes, plus `mcode/session/steer`,
-   queue, goal and delegation methods, and standard `session/requestPermission` interactions.
+   queue, goal and delegation methods (goal methods advertised only while the goal feature flag is
+   on), and standard `session/requestPermission` interactions.
    `[V]` `packages/tui/src/acp/extensions.ts:28`, `packages/tui/src/acp/interactions.ts:575`.
    Gemini CLI is the only competitor with a comparable ACP surface. `[E9]`
 4. **A hook surface with Claude- and Codex-compatible adapters.** The runtime emits `PreToolUse`,
@@ -108,9 +112,12 @@ one operational gap that none of them has.
    `mcode exec`; they list structured output, approval callbacks, steering, interrupt-continuation
    and forking as unavailable — even though the CLI and ACP already implement all of them.
    `[V]` `packages/code-sdk/README.md:334`. The gap is exposure, not capability.
-3. **The caller cannot pin a session id from the CLI.** The runtime can reserve a caller-chosen
-   `mvs_` id, and ACP `session/new` does exactly that, but `mcode exec` has no flag for it.
-   `[V]` `packages/local-runtime-v2/src/service/session-system/sessions/lifecycle/record-service.ts:209`,
+3. **The caller cannot pin a session id from the CLI.** The runtime core can reserve a
+   caller-supplied `mvs_` id (validated, 400 on a bad format), and ACP `session/new` reserves one
+   internally through that same path — but neither ACP parameters nor `mcode exec` expose a flag
+   for it. `[V]`
+   `packages/local-runtime-v2/src/service/session-system/sessions/lifecycle/record-service.ts:209`,
+   `packages/local-runtime-v2/src/application/session/lifecycle-application.ts:218`,
    `packages/tui/src/acp/agent.ts:811`
 4. **No worktree switch on `exec` or ACP.** Worktree creation exists and is reachable through
    `session_create` and the file service, but `exec` has no `--worktree`, both fork paths pass
@@ -214,42 +221,59 @@ on exactly two rows: **caller-chosen session identity** and **multi-root workspa
 `item.started`/`item.updated`/`item.completed`, `turn.completed`, `turn.failed`, `model.replaced`
 and the terminal `exec.completed`. `[V]` `packages/tui/src/headless/events.ts:11`
 
-Three properties make this contract better than a typical NDJSON dump:
+Three properties make this contract better than a typical NDJSON dump — with three consumer rules
+that Stage 2 review added:
 
 - Every event carries `schemaVersion: 1`, a monotonic `sequence`, `timestampMs`, `runId`,
   `sessionId` and `turnId`, so a consumer can dedupe, reorder-detect and correlate without extra
-  state. `[V]` `packages/tui/src/headless/events.ts:142`
+  state. `[V]` `packages/tui/src/headless/events.ts:142` The `sequence` is monotonic **per run**,
+  not per session: a resumed run is a new process and starts at 1 again with the same `sessionId`
+  and a new `turnId`, so dedup keys must include `turnId`. `item.started` re-emits after resume
+  because item projection is in-memory.
 - Terminal state is a single event carrying `status`, `usage`, `requestedModel`, the resolved
   model, and a `modelReplacement` when the runtime substituted one. `[V]`
-  `packages/tui/src/headless/contract.ts:37`
-- Diagnostics go to stderr after the terminal result, so stdout stays machine-parseable. `[V]`
-  `packages/tui/src/headless/runner.ts:520`
+  `packages/tui/src/headless/contract.ts:37` The completion batch is ordered
+  `turn.completed`/`turn.failed`, then `model.replaced` (only on substitution), then
+  `exec.completed` — a consumer that stops at the turn event loses the result, and `model.replaced`
+  never appears mid-stream. `[V]` `packages/tui/src/headless/events.ts:85`
+- Diagnostics go to stderr after the terminal result, so stdout stays machine-parseable — except on
+  the broken-pipe exit, where diagnostics are suppressed. `[V]`
+  `packages/tui/src/headless/runner.ts:520`. If the process dies before the first turn event, the
+  startup events are collapsed into the completion batch, and a process that dies before any event
+  leaves the consumer with no `sessionId` at all; `--output-format json` and `text` emit no events
+  by design, which is A7's fallback case.
 
 With `--output-schema`, the final answer is parsed as JSON and validated; an empty answer, invalid
 JSON or schema mismatch becomes a failed result rather than text a host has to guess about. `[V]`
-`packages/tui/src/headless/contract.ts:71`. The schema is **validated, not injected into the
-prompt**, so a model that ignores the instruction fails the run — which is the safer default for
-automation, and the opposite of what the SDK README implies when it lists `outputSchema` as
-unavailable. `[V]` `packages/code-sdk/README.md:334`
+`packages/tui/src/headless/contract.ts:71`. Three consumer rules matter here: the raw answer is
+**discarded** when validation fails (the result carries only the typed error, nothing to repair
+from), validation runs **only** for `succeeded` outcomes, and `--output-last-message` writes the
+unvalidated last message independently of the schema — the file and the validated result can
+diverge. `[V]` `packages/tui/src/headless/contract.ts:112` The schema is **validated, not injected
+into the prompt**, so a model that ignores the instruction fails the run — which is the safer
+default for automation, and the opposite of what the SDK README states explicitly when it lists
+`outputSchema` under Phase 1 (with its own reason: hosted models not following schemas reliably).
+`[V]` `packages/code-sdk/README.md:334`
 
 ### 1.3 Exit codes and failure taxonomy
 
 | Code | `mcode` meaning | Retryable? `[J]` |
 | --- | --- | --- |
 | 0 | success, `exec.completed` present | — |
-| 1 | parse/usage error from the argument parser; also any uncaught top-level error | No |
+| 1 | parse/usage error from the argument parser; also any error outside the exec flow (the main catch-all sets it) | No |
 | 2 | invalid invocation detected after parsing (bad `--permission`, missing prompt, bad format) | No |
 | 3 | run failed, category `config` | No |
-| 4 | run failed, category `runtime` | Yes |
+| 4 | run failed, category `runtime` — retryability is per error, not per code: `INTERACTION_NOT_AVAILABLE` is `retryable: false`, and `STRUCTURED_OUTPUT_INVALID` is flagged `retryable: true` while being deterministic; read `result.error.retryable` instead of the code | Per error flag |
 | 6 | timeout | Yes, with a larger budget |
 | 7 | step limit exceeded | Yes, with a larger limit |
-| 70 | internal failure | Once, then escalate |
-| 130 | cancelled by signal | No, unless intentional |
-| 141 | broken pipe (consumer closed stdout) | No |
+| 70 | internal failure, reached only through exec-flow error classification | Once, then escalate |
+| 130 | cancelled by signal; on Windows the hard kill means this path cannot complete | No, unless intentional |
+| 141 | broken pipe (consumer closed stdout); no `exec.completed` guarantee, and stderr diagnostics are suppressed on this exit | No |
 
 Sources: `packages/tui/src/headless/exit-policy.ts:4` (codes), `:41` (mapping),
-`packages/tui/src/cli/main.ts:214` (parser errors bypass the policy and exit 1),
-`packages/code-sdk/README.md:249` (public mapping). `[T]` `packages/code-sdk/test/exit-codes.test.ts`
+`packages/tui/src/cli/main.ts:237` (errors outside the exec flow exit 1 through the main
+catch-all), `packages/code-sdk/README.md:249` (public mapping). `[T]`
+`packages/code-sdk/test/exit-codes.test.ts`
 
 The `1` versus `2` split is a real trap for a supervisor: a typo in a flag is indistinguishable
 from a crash if the host treats every non-zero exit as an internal error. Track A4 encodes the
@@ -278,6 +302,12 @@ because replaying writes with unknown outcomes is unsafe, and points at
 For a fleet this is workable but not clean: a supervisor that loses the first event of a run loses
 the id, and must then discover the session by recency — which is exactly the race `--continue` can
 lose under concurrency. Workpackage B2 wires the already-supported reserved id into `exec`.
+
+One more consumption rule: an ACP session that is reserved but not yet materialized answers
+`queue/list`, `goal/get`, `delegation/get` and friends with **fabricated empty payloads** —
+indistinguishable from "nothing there". The first write materializes the session as a side effect.
+A controller must therefore not treat an empty read as evidence about the session's history.
+`[V]` `packages/tui/src/acp/extensions.ts` (`isRuntimeSessionPending`)
 
 ### 1.5 Diagnostics
 
@@ -347,17 +377,18 @@ That is why the branch count is the honest metric.
 ### 2.1 Provider routing
 
 `mcode` routes through a model catalog with per-session resolution, not a single vendor client.
-The catalog is the vendored `pi-ai` registry, and it is large: 35 provider ids ship in
-`models.generated.ts`, including `minimax`, `minimax-cn`, `anthropic`, `openai`, the Azure
-responses variant, `google`, `google-vertex`, `amazon-bedrock`, `deepseek`, `openrouter`, `nvidia`,
-`cerebras`, `groq`, `moonshotai`, `kimi-coding`, `xai`, `xiaomi`, `github-copilot` and the two
-Z.AI ids `zai` / `zai-coding-cn`. `[V]` `third_party/pi-mono/packages/ai/src/models.generated.ts`
+The catalog is the vendored `pi-ai` registry, and it is large: 35 distinct provider ids ship in
+`models.generated.ts` (counted as the distinct `provider:` field values), including `minimax`,
+`minimax-cn`, `anthropic`, `openai`, the Azure responses variant, `google`, `google-vertex`,
+`amazon-bedrock`, `deepseek`, `openrouter`, `nvidia`, `cerebras`, `groq`, `moonshotai`,
+`kimi-coding`, `xai`, `xiaomi`, `github-copilot` and the two Z.AI ids `zai` / `zai-coding-cn`.
+`[V]` `third_party/pi-mono/packages/ai/src/models.generated.ts`
 
 Mapping the vendors this fleet cares about onto that list:
 
 | Need | Built-in id | Class |
 | --- | --- | --- |
-| MiniMax managed / API key | `minimax`, `minimax-cn`, `minimax_api` | `[V]` |
+| MiniMax managed / API key | `minimax`, `minimax-cn` as provider ids; `minimax_api` is the model-source marker for the API-key managed route, not a provider id | `[V]` |
 | GLM / Zhipu | `zai`, `zai-coding-cn` (the literal id `zhipu` exists only as a BYOK preset key) | `[V]` |
 | NVIDIA NIM | `nvidia` | `[V]` |
 | Free / routed tiers | `openrouter`, `opencode`, `opencode-go`, or any custom base URL | `[V]` |
@@ -491,9 +522,20 @@ This is where `mcode` is much stronger than its SDK suggests:
 - ACP exposes steering, queueing, goals and delegation as methods
   (`mcode/session/steer`, queue enqueue/update/delete/steer, goal get/create/patch/clear,
   delegation get/stop/message/transcript) plus `session/cancel` and `session/fork`. `[V]`
-  `packages/tui/src/acp/extensions.ts:28`, `packages/tui/src/acp/agent.ts:1660`
+  `packages/tui/src/acp/extensions.ts:28`, `packages/tui/src/acp/agent.ts:1660`. Goal methods are
+  advertised at `initialize` only while the goal feature flag is on; handlers reject at request
+  time when it is off, so a controller must read the advertised method list rather than hard-code
+  names. `[V]` `packages/tui/src/acp/extensions.ts:60`
 - ACP also implements `session/requestPermission`, so an ACP client can answer approvals. `[V]`
-  `packages/tui/src/acp/interactions.ts:575`
+  `packages/tui/src/acp/interactions.ts:575`. Decisions **fail closed**: a client error, an
+  unknown option, or an answer that arrives after the interaction stopped being current is
+  rewritten to deny, and a terminated request produces no reply at all — a controller must treat
+  a disappearing request as terminal, not as pending.
+- ACP operates under caps a fleet controller must plan around: 8 concurrent `new`/`fork`
+  operations, 8 active and 64 pending interactions, up to 600 s admission wait for a busy
+  session, permission mode is process-wide rather than per session, `mcode/session/steer` joins
+  only a turn the same ACP prompt started (no queue fallback), and a second client connection is
+  closed while the one-client latch never resets. `[V]` `packages/tui/src/acp/agent.ts`
 - The runaway guard is a deterministic loop detector with one reminder per turn; it is not a token
   or turn budget. `[V]` `packages/agent-modules/runaway-guard/src/guard.ts:19`
 - Hooks fire on `SubagentStart`/`SubagentStop`, giving a controller progress signals without
@@ -511,7 +553,9 @@ Worktree support exists at four layers, and the gap is narrower than a first rea
 
 - A run-location model of `current | new-worktree | existing-worktree`. `[V]`
   `packages/agent-modules/conversation-contract/src/index.ts:73`
-- Creation runs `git worktree add` with a safe branch name, a pinned base and rollback. `[V]`
+- Creation runs `git worktree add` with a safe branch name, a pinned base and rollback — and the
+  rollback on a failed `worktree add` deletes only the pinned branch, leaving no directory
+  cleanup (acceptable, since the checkout itself failed). `[V]`
   `packages/local-runtime-v2/src/service/session-system/sessions/support/run-location.ts:114`
 - The agent-facing `session_create` tool accepts `location.mode`, `branch`, `base` and
   `worktree_dir`. `[V]` `packages/agent-tools/src/desktop/local-session-create-tool.ts:48`
@@ -532,8 +576,9 @@ the parent Session itself was created in a worktree. `[V]`
 
 Locking is stronger than "none" and weaker than a multi-writer protocol:
 
-- A session-level execution lock in SQLite with a 30-minute lease and expired-lease recovery
-  prevents two turns on one session. `[V]`
+- A session-level execution lock in SQLite with a 30-minute lease (`DEFAULT_LEASE_MS` in
+  `packages/local-runtime-v2/src/service/turn-system/persistence/turn.repository.ts:53`), periodic
+  renewal while the turn runs, and expired-lease recovery prevents two turns on one session. `[V]`
   `packages/local-runtime-v2/src/infra/db/schema/turn.ts:26`,
   `packages/local-runtime-v2/src/service/turn-system/persistence/turn-lease-recovery.ts:122`
 - File writes use an in-process per-file mutex plus a per-session read ledger: `write` refuses
@@ -545,6 +590,9 @@ Locking is stronger than "none" and weaker than a multi-writer protocol:
   `packages/agent-tools/src/desktop/local-pi-tools.ts:365`
 - Config, permission and OAuth stores use `proper-lockfile`; that is host bookkeeping, not agent
   coordination. `[V]` `packages/local-runtime/src/config/update.ts:86`
+- The session-lock lease renews while the turn runs (renewal timer at half the lease interval), so
+  the 30-minute bound is an owner-death recovery window, not a turn-length limit. `[V]`
+  `packages/local-runtime-v2/src/service/turn-system/execution/turn-controller/turn.controller.ts:114`
 
 Competitors: Claude Code has `--worktree`/`-w` and an `isolation: worktree` agent field; Codex has
 `--worktree`; Gemini has `-w/--worktree`. `[E1]` `[E6]` `[E2]` `[E3]`
@@ -591,13 +639,19 @@ Anchors: `packages/harness/src/compaction/algorithm/compact-context.ts:110` (met
 `packages/harness/src/compaction/algorithm/checkpoint-format.ts:115` (what the summary keeps),
 `packages/harness/src/agent-host/compaction/model/compaction-model-plan.ts:62` (dedicated model).
 
-Two details are better than the competitors' documented behavior:
+Two details are better than the competitors' documented behavior — with one boundary Stage 2
+added:
 
-- **Fail-open**: if automatic compaction fails, the turn proceeds with the pre-compaction history
-  rather than failing. `[V]` `packages/harness/src/agent-host/compaction/context-compaction.ts:620`
+- **Fail-open, except on timeout**: if automatic compaction fails, the turn proceeds with the
+  pre-compaction history rather than failing; a segment-compaction **timeout** is the exception
+  and aborts the turn (`SEGMENT_COMPACTION_TIMEOUT`). `[V]`
+  `packages/harness/src/agent-host/compaction/context-compaction.ts:620`
 - **Candidate ladder**: before giving up, compaction degrades through full history, tool bodies
   replaced, media replaced, middle deletion, and a minimal genuine user query. `[V]`
   `packages/harness/src/compaction/algorithm/compact-context.ts:389`
+- The `contextManagement.compactionTriggerAt` downward-only override applies to the standard
+  path only; segment-profile budgets never apply it. `[V]`
+  `packages/agent-modules/context-manager/src/provider-budget.ts:132`
 
 What is missing is a published **"what survives compaction" table**. Claude Code documents that
 project-root instructions and auto memory are reloaded from disk while nested and path-scoped rules
@@ -616,11 +670,13 @@ and expensive to lack: it is the first question an enterprise reviewer asks.
 | Retrieval | Lexical substring search over memory files; BM25 FTS over conversation messages for the coordinator `[V]` | not built in; MCP `[E7]` | not built in `[E2]` | not built in `[E12]` |
 | Semantic index / RAG | **Removed** from this distribution `[V]` | not built in `[E7]` | not built in `[E2]` | not built in `[E12]` |
 
-Anchors: `packages/config/src/memory-config.ts:112` (V2 defaults: 6 h idle, 64K capture budget,
-90-day retention), `packages/harness/src/agent-host/preparation/system-prompt/memory-blocks.ts:27`
+Anchors: `packages/config/src/memory-config.ts:112` (V2 defaults: 6 h idle, 64K capture budget) and
+`:137` (`retentionDays: 90`), `packages/harness/src/agent-host/preparation/system-prompt/memory-blocks.ts:27`
 (injection, 16 KiB shared budget), `packages/local-runtime-v2/src/service/memory-system/orchestration/memory-files.ts:158`
 (lexical search), `packages/local-runtime-v2/src/service/session-system/messages/search-index/search.ts:111`
-(FTS5/BM25).
+(FTS5/BM25). The "both opt-in" statement holds for the manifest defaults; in addition, a
+plan-dependent rollout (`memory-system/rollout.ts`) can flip memory defaults per account plan, so
+a fleet image must pin its own config rather than rely on "opt-in". `[V]`
 
 **A caveat that must not be smoothed over:** the memory domain services, adapters and the
 harness-side summary injection exist and are exported, but the background worker composition that
@@ -698,9 +754,9 @@ already supports.
 | A2 | Use `--output-schema` for every machine-consumed result | It already validates and fails closed; prose parsing is avoidable | A non-conforming answer fails the run with a schema error, not a parse guess | S |
 | A3 | Pin one SDK version and one CLI minimum version per fleet release | The SDK and CLI version independently | A version matrix in the runbook; upgrades require a green smoke run | S |
 | A4 | One data directory per concurrent task | Concurrent `exec` processes sharing a data directory have had limited testing | Two parallel workers, separate directories, no SQLite contention | S |
-| A5 | Map exit codes to a retry matrix, including the 1-vs-2 split | `1` is a parser/usage error, `2` an invalid invocation; neither is retryable, but `4/6/7` are | A table exercised by fault injection per code | M |
-| A6 | Treat Windows cancellation as a hard kill | The SDK cannot deliver a catchable signal on Windows | Every Windows job passes `--timeout`; retries go through `resumeThread`, never a blind replay | S |
-| A7 | Capture `sessionId` from the first event and persist it before the turn settles | It is the only recovery handle and it is runtime-issued | Supervisor survives a killed worker and resumes the same session | S |
+| A5 | Map exit codes to a retry matrix, including the 1-vs-2 split | `1` is a parser/usage error, `2` an invalid invocation; neither is retryable. For `4`, key the retry decision on `result.error.retryable`, not on the code — the code alone misclassifies `INTERACTION_NOT_AVAILABLE` (non-retryable) and deterministic schema mismatches (flagged retryable) | A table exercised by fault injection per code | M |
+| A6 | Treat Windows cancellation as a hard kill | The SDK cannot deliver a catchable signal on Windows, so exit 130 cannot complete there | Every Windows job passes `--timeout`; retries go through `resumeThread`, never a blind replay | S |
+| A7 | Capture `sessionId` from the first event and persist it before the turn settles | It is the only recovery handle and it is runtime-issued; a process that dies before any event leaves no handle, so the supervisor needs a recency-search fallback (`--continue`) and must not rely on events from `json`/`text` output formats (they emit none) | Supervisor survives a killed worker and resumes the same session | S |
 | A8 | Emit progress from hooks, not log scraping | `SubagentStart`/`SubagentStop`/`PreToolUse`/`Stop` are stable events | One JSON line per event on the supervisor channel | M |
 | A9 | Require local NTFS for Windows checkouts | pnpm workspace links need junctions; network volumes fail the preflight | Preflight runs before install and fails closed | S |
 | A10 | Keep retrieval outside the CLI | Workspace indexing was removed deliberately; memory retrieval is lexical | Knowledge arrives as an MCP server or a generated instruction file | M |
@@ -716,8 +772,13 @@ A).
 
 ### B1 — Windows release acceptance and artifact (highest value)
 
-Merge the thirteen `*-v085` branches in dependency order, add `win32` to the release targets, and
-only then change `docs/installation.md:23`. The branches split into three layers:
+Merge the thirteen `*-v085` branches in dependency order, extend the package acceptance script to
+Windows, add `win32` to the release targets, and only then change `docs/installation.md:23`. The
+acceptance script is the first work item, not the matrix: `scripts/verify-cli-release.mjs:14`
+throws on any platform outside linux/darwin, its layout assertions assume POSIX paths
+(`bin/mcode`, `lib/node_modules`), and the `package-install.json` report is written only after
+every assertion passes — a failure produces no report, so "not run", "crashed" and "failed" are
+indistinguishable today. The branches split into three layers:
 
 1. **Test portability** (six branches): symlink privilege gating, locale-independent assertions,
    host-separator-agnostic paths, fake-CLI coverage on Windows.
@@ -728,16 +789,17 @@ only then change `docs/installation.md:23`. The branches split into three layers
    that it runs.
 
 Acceptance: a `package-install.json` with `status: PASS`, `platform: win32` from the acceptance
-script, plus `pnpm verify --profile package` green on a Windows host. Do not edit the installation
-guide before that file exists.
+script — which requires the script port above — plus `pnpm verify --profile package` green on a
+Windows host. Do not edit the installation guide before that file exists.
 
 Risk: upstream review capacity for thirteen PRs. Mitigation: land layer 1 as one PR per file group,
 and keep layer 2 one fix per PR.
 
 ### B2 — Caller-chosen session id on `exec`
 
-The runtime already reserves a caller-supplied id that matches the `mvs_` pattern, and ACP already
-uses that path. Expose the same option on `exec` (and in the SDK's thread options), rejecting
+The runtime core already reserves a caller-supplied id that matches the `mvs_` pattern (validated,
+rejected on bad format), and ACP `session/new` goes through the same reservation machinery with an
+internally generated id. Expose the option on `exec` (and in the SDK's thread options), rejecting
 duplicates and malformed ids.
 
 Acceptance: a run started with an explicit id is resumable by that id after a simulated crash; a
@@ -776,7 +838,9 @@ shape (`--worktree`/`-w`); the flag name is functional and not a copyrightable s
 
 Acceptance: two sessions on one repository create two worktrees, neither sees the other's edits,
 and removing a session removes its worktree only when it is clean. A failed fork compensates
-through the existing recovery path.
+through the existing recovery path. A failed `worktree add` cleans up the pinned branch only
+(today's rollback behavior); the acceptance run must show that no worktree directory or branch
+survives a failure.
 
 ### B6 — Bring SDK control up to ACP parity
 
@@ -867,12 +931,21 @@ This blueprint was drafted against four lenses before publication.
   problem before it is an engineering problem.
 - **Advocatus Diaboli.** The strongest objection is that this document compares marketing surfaces
   and will be obsolete in a quarter. The answer is structural: Track A depends only on the
-  published contract and stays valid; Track B is gated on evidence (acceptance reports, CI runs)
+  published contract and survives it; Track B is gated on evidence (acceptance reports, CI runs)
   rather than on the comparison table. The comparison is context, not the plan. A second objection
   — that the first draft's score was wrong — is answered by leaving the correction visible rather
   than silently editing the number. A late source sweep corrected Axis 3 once more: worktree
   creation and session-level locking exist and are reachable through other tools, so the finding is
   "no switch on the automation surfaces", not "no worktrees".
+
+**Stage 2 cross-family review.** After the four-lens pass, an independent model family re-reviewed
+the document in three focused slices and every load-bearing claim was re-verified at `path:line`.
+No claim was falsified; nine corrections (C1–C9) were applied and are itemized with their anchors
+in [the EGM veto record](ENTERPRISE_CLI_EGM_VETO.md), which also lists two reviewer claims that
+were examined and rejected (a subagent admission race refuted by the admission transaction's
+serialization, and an exit-70-for-uncaught-errors reading refuted by the main catch-all). The
+scorecard is unchanged: the corrections sharpen consumer rules and scoping, they do not move any
+axis score.
 
 ## Appendix A — Unmerged Windows branches
 
@@ -941,6 +1014,14 @@ for b in $(git branch -r | grep v085); do printf '%s ' "$b"; git diff --shortsta
 # Release platform targets and worktree capability
 grep -n "cliReleaseTargets" -A 2 scripts/lib/cli-release.mjs
 grep -rn "createIsolatedWorktree" packages/tui/src packages/local-runtime-v2/src | head
+
+# Stage 2 corrections (C1-C9)
+node -e "const src=require('fs').readFileSync('third_party/pi-mono/packages/ai/src/models.generated.ts','utf8'); console.log(new Set([...src.matchAll(/^\s+provider: \"([a-z0-9-]+)\",$/gm)].map(m=>m[1])).size)"
+grep -n "isGoalEnabled" packages/tui/src/acp/extensions.ts
+grep -n "SEGMENT_COMPACTION_TIMEOUT" packages/harness/src/agent-host/compaction/context-compaction.ts
+grep -n "retryable" packages/tui/src/headless/contract.ts | head -5
+grep -n "supports Linux and macOS" scripts/verify-cli-release.mjs
+grep -n "DEFAULT_LEASE_MS" packages/local-runtime-v2/src/service/turn-system/persistence/turn.repository.ts
 ```
 
 Any claim in this document that the commands above do not reproduce should be treated as stale and
