@@ -112,10 +112,11 @@ one operational gap that none of them has.
    `mvs_` id, and ACP `session/new` does exactly that, but `mcode exec` has no flag for it.
    `[V]` `packages/local-runtime-v2/src/service/session-system/sessions/lifecycle/record-service.ts:209`,
    `packages/tui/src/acp/agent.ts:811`
-4. **No worktree isolation in any user-facing path.** The runtime has an isolated-worktree
-   capability on session fork, but the TUI and the ACP adapter both pass `false`.
-   `[V]` `packages/local-runtime-v2/src/application/session/conversation-fork-contracts.ts:46`,
-   `packages/tui/src/tui/controller/session-fork-flow.ts:61`, `packages/tui/src/acp/agent.ts:931`
+4. **No worktree switch on `exec` or ACP.** Worktree creation exists and is reachable through
+   `session_create` and the file service, but `exec` has no `--worktree`, both fork paths pass
+   `createIsolatedWorktree: false`, and subagents share the parent's tree. `[V]`
+   `packages/local-runtime-v2/src/service/session-system/sessions/support/run-location.ts:114`,
+   `packages/tui/src/acp/agent.ts:931`
 5. **No multi-root workspace flag.** `exec` has `--cwd` only; ACP rejects `additionalDirectories`
    outright. All three competitors accept extra directories. `[V]`
    `packages/tui/src/acp/agent.ts:2105`, `[E1]` `[E2]` `[E3]`
@@ -453,19 +454,18 @@ would be a new product surface with no competitor precedent to copy.
 
 ### 3.1 Subagent isolation
 
-`mcode` implements subagents as child sessions inside one runtime process. The evidence is
-behavioral: a stop cascades to subagents owned by the conversation, child-session hook notices are
-not broadcast to the parent, and child turns own their own tasks. `[V]`
-`docs/tui-capabilities.md:157`, `docs/hooks.md:46`
+`mcode` implements subagents as child sessions inside one runtime process, through the `task` tool
+family (`task`, `task_append`, `task_query`, `task_output`, `task_stop`). `[V]`
+`packages/agent-tools/src/desktop/builtin-defs.ts:397`
 
 | Property | MiniMax Code | Claude Code | Codex CLI | Gemini CLI |
 | --- | --- | --- | --- | --- |
-| Isolation unit | Child session, same process `[V]` | Separate context window; optional worktree `[E6]` | Separate agent thread `[E8]` | Agent/skill sessions `[E3]` |
-| Parent sees | Final result plus hook events `[V]` | Summary only `[E6]` | Collected results `[E8]` | Result |
-| Concurrency cap | `subagent.maxConcurrentPerSession`, default 4, re-read on every admission `[V]` | ≥20 by default, env-raised `[E6]` | `agents.max_concurrent_threads_per_session` `[E8]` | not documented `[E3]` |
-| Nesting depth | No documented depth setting `[N]` | 3 by default `[E6]` | `agents.max_depth` default 1 `[E8]` | not documented `[E3]` |
-| Per-agent model | Per-session model resolution `[V]` | `model` in agent frontmatter `[E6]` | `default_subagent_model` `[E8]` | not documented `[E3]` |
-| Agent definition file | Built-in agents only `[N]` | Markdown + YAML frontmatter `[E6]` | TOML per agent `[E8]` | not documented `[E3]` |
+| Isolation unit | Child Session, same process; no parent transcript; inherits workspace and run location `[V]` | Separate context window; optional worktree `[E6]` | Separate agent thread `[E8]` | Agent/skill sessions `[E3]` |
+| Parent sees | Final result at terminal state; the child transcript is readable through its Session `[V]` | Summary only `[E6]` | Collected results `[E8]` | Result |
+| Concurrency cap | `subagent.maxConcurrentPerSession`, default 4, enforced in turn admission with `SUBAGENT_CONCURRENCY_LIMIT` `[V]` | ≥20 by default, env-raised `[E6]` | `agents.max_concurrent_threads_per_session` `[E8]` | not documented `[E3]` |
+| Nesting depth | 1: `task` and `task_append` are blocked on the task-child surface `[V]` | 3 by default `[E6]` | `agents.max_depth` default 1 `[E8]` | not documented `[E3]` |
+| Per-agent model | task override → target agent → parent Session `[V]` | `model` in agent frontmatter `[E6]` | `default_subagent_model` `[E8]` | not documented `[E3]` |
+| Agent roles | Packaged roles only (explore, worker, verifier, coordinator) `[V]` | Markdown + YAML frontmatter `[E6]` | TOML per agent `[E8]` | not documented `[E3]` |
 
 `[E8]` is a vendor-documentation summary, not a directly fetched page; re-verify before citing it
 in an upstream issue.
@@ -475,22 +475,30 @@ in an upstream issue.
 This is where `mcode` is much stronger than its SDK suggests:
 
 - A user stop cancels background Bash commands and subagents owned by the conversation, including
-  work spawned by their child turns, and suppresses completion notices for those tasks. `[V]`
-  `docs/tui-capabilities.md:157`
-- Background tasks expose ids, byte-offset reads and terminal results through `task_output`. `[V]`
-  `docs/tui-capabilities.md:138`
+  work spawned by their child turns, and suppresses completion notices for those tasks. Both stop
+  policies default to true. `[V]` `docs/tui-capabilities.md:157`,
+  `packages/config/src/conversation-config.ts:42`
+- Background tasks expose ids (`bg_<uuid>`), byte-offset reads and terminal results through
+  `task_output`, with a 30-second wait cap and a no-progress breaker. `[V]`
+  `docs/tui-capabilities.md:138`, `packages/agent-tools/src/desktop/local-task-control.ts:26`
+- `task_append` merges a message into a running child turn (`steered`), starts a new one
+  (`activated`), or replays (`duplicate`). `[V]`
+  `packages/agent-tools/src/desktop/builtin-defs.ts:414`
 - Steering is implemented in the runtime, with a tested requeue fallback when the history write
-  fails. `[T]`
-  `packages/local-runtime-v2/src/service/turn-system/execution/steering/steering-requeue.test.ts`
+  fails, and a true LLM-call preemption for the trusted main conversation. `[T]` `[V]`
+  `packages/local-runtime-v2/src/service/turn-system/execution/steering/steering-requeue.test.ts`,
+  `packages/harness/src/agent-host/execution/user-steering-preemption.ts:57`
 - ACP exposes steering, queueing, goals and delegation as methods
   (`mcode/session/steer`, queue enqueue/update/delete/steer, goal get/create/patch/clear,
   delegation get/stop/message/transcript) plus `session/cancel` and `session/fork`. `[V]`
   `packages/tui/src/acp/extensions.ts:28`, `packages/tui/src/acp/agent.ts:1660`
 - ACP also implements `session/requestPermission`, so an ACP client can answer approvals. `[V]`
   `packages/tui/src/acp/interactions.ts:575`
-- A runaway guard exists as its own module with tests. `[T]` `packages/agent-modules/runaway-guard`
+- The runaway guard is a deterministic loop detector with one reminder per turn; it is not a token
+  or turn budget. `[V]` `packages/agent-modules/runaway-guard/src/guard.ts:19`
 - Hooks fire on `SubagentStart`/`SubagentStop`, giving a controller progress signals without
-  polling. `[V]` `docs/hooks.md:59`
+  polling. They are synchronous command handlers only: 5 s default, 10 s maximum, 64 handlers and
+  64 KiB output caps. `[V]` `packages/agent-modules/plugin-hooks/src/parser.ts:12`
 
 The gap is **which surface exposes it**: the SDK lists steering, interrupt-continuation and
 forking as unavailable in Phase 1. `[V]` `packages/code-sdk/README.md:334` A fleet that needs
@@ -499,36 +507,63 @@ control must speak ACP, and ACP has two constraints: one client per process and 
 
 ### 3.3 Worktrees, locking and concurrent writers
 
-The runtime has an isolated-worktree capability on session fork, with structural probing before
-the choice is offered and cleanup/compensation on failure. `[V]`
-`packages/local-runtime-v2/src/application/session/conversation-fork-contracts.ts:46`,
-`packages/local-runtime-v2/src/application/session/conversation-fork-recovery.ts:257`
+Worktree support exists at four layers, and the gap is narrower than a first read suggests:
 
-It is not reachable: the TUI fork flow passes `createIsolatedWorktree: false`, and the ACP adapter
-does the same. `[V]` `packages/tui/src/tui/controller/session-fork-flow.ts:61`,
-`packages/tui/src/acp/agent.ts:931`. The status line does *detect* that the current checkout is a
-linked worktree, which is why "worktree" appears in the UI without the feature being available.
-`[V]` `packages/tui/src/tui/features/inspection/product-inspection.ts:226`
+- A run-location model of `current | new-worktree | existing-worktree`. `[V]`
+  `packages/agent-modules/conversation-contract/src/index.ts:73`
+- Creation runs `git worktree add` with a safe branch name, a pinned base and rollback. `[V]`
+  `packages/local-runtime-v2/src/service/session-system/sessions/support/run-location.ts:114`
+- The agent-facing `session_create` tool accepts `location.mode`, `branch`, `base` and
+  `worktree_dir`. `[V]` `packages/agent-tools/src/desktop/local-session-create-tool.ts:48`
+- A file service lists, adds and removes worktrees, refusing the main checkout, active sessions,
+  locked entries and dirty trees. `[V]` `packages/local-runtime/src/files/worktrees.ts:30`,
+  `packages/local-runtime/src/files/managed-worktrees.ts:127`
+- Fork into an isolated worktree is implemented with an ownership token, a fingerprint and a
+  cleanup/compensation path. `[V]`
+  `packages/local-runtime-v2/src/infra/git/fork-worktree-adapter.ts:135`,
+  `packages/local-runtime-v2/src/application/session/conversation-fork-recovery.ts:257`
 
-There is no per-worktree lock and no multi-writer protocol. The persistence layer has WAL plus a
-busy timeout and a message-contention suite, which protects concurrent readers and short writers on
-one data directory — not two agents editing one tree. `[T]` `test/sqlite-message-contention.test.ts`
+What is missing is a **CLI and ACP switch**: `mcode exec` has no `--worktree`, and both the TUI fork
+flow and ACP `session/fork` pass `createIsolatedWorktree: false`. `[V]`
+`packages/tui/src/tui/controller/session-fork-flow.ts:61`, `packages/tui/src/acp/agent.ts:931`.
+Subagents inherit the parent's run location, so parallel subagents share one working tree unless
+the parent Session itself was created in a worktree. `[V]`
+`packages/local-runtime/src/background-task/runner.ts:93`
+
+Locking is stronger than "none" and weaker than a multi-writer protocol:
+
+- A session-level execution lock in SQLite with a 30-minute lease and expired-lease recovery
+  prevents two turns on one session. `[V]`
+  `packages/local-runtime-v2/src/infra/db/schema/turn.ts:26`,
+  `packages/local-runtime-v2/src/service/turn-system/persistence/turn-lease-recovery.ts:122`
+- File writes use an in-process per-file mutex plus a per-session read ledger: `write` refuses
+  `WRITE_NOT_READ` and `WRITE_STALE_READ` when the file changed after it was read. `[V]`
+  `third_party/pi-mono/packages/coding-agent/src/core/tools/file-mutation-queue.ts:19`,
+  `packages/agent-tools/src/shared/file-read-ledger.ts:143`
+- `edit` does not consult that ledger for refusal, and there is no cross-process per-file lock or
+  file-claim registry, so two sessions can still race an edit. `[V]`
+  `packages/agent-tools/src/desktop/local-pi-tools.ts:365`
+- Config, permission and OAuth stores use `proper-lockfile`; that is host bookkeeping, not agent
+  coordination. `[V]` `packages/local-runtime/src/config/update.ts:86`
 
 Competitors: Claude Code has `--worktree`/`-w` and an `isolation: worktree` agent field; Codex has
 `--worktree`; Gemini has `-w/--worktree`. `[E1]` `[E6]` `[E2]` `[E3]`
 
-This is the cheapest feature gap to close (wire an existing capability) and the most dangerous one
-to leave open for a fleet.
+The cheapest high-value change is therefore not "build worktrees" but "expose the existing
+run-location modes on `exec` and ACP" (B5), plus a ledger check in `edit` if parallel workers are
+expected. The most dangerous thing to leave open is two sessions editing one tree with only a
+stale-read check on one of the two write paths.
 
 ### 3.4 Axis 3 findings
 
 | ID | Severity | Finding | Evidence |
 | --- | --- | --- | --- |
-| A1 | High | Isolated worktrees exist in the runtime but are disabled in every user-facing path | `session-fork-flow.ts:61`, `acp/agent.ts:931` |
+| A1 | High | Worktrees are implemented and reachable through `session_create`, but `exec` has no flag, ACP fork forces them off, and subagents share the parent's tree | `run-location.ts:114`, `local-session-create-tool.ts:47`, `acp/agent.ts:931` |
 | A2 | High | Steering and fork exist in the runtime and ACP, but not in the SDK | `packages/code-sdk/README.md:334` |
-| A3 | Low | Subagent concurrency is configurable (`maxConcurrentPerSession`, default 4) but undocumented, and there is no documented nesting-depth bound | `packages/config/src/subagent-config.ts:3` |
-| A4 | Low | No per-agent definition format comparable to Claude's agent files or Codex's agent TOML | `[E6]` `[E8]` |
-| A5 | Info | Stop-cascade and background-task semantics are unusually well specified | `docs/tui-capabilities.md:157` |
+| A3 | Low | Subagent concurrency is configurable but undocumented; nesting is blocked at depth 1 without a published limit | `subagent-config.ts:3`, `local-turn-tool-catalog.ts:878` |
+| A4 | Low | Packaged agent roles only; no user-defined agent format comparable to Claude's or Codex's | `assets/agents/explore/agent.md:1` |
+| A5 | Info | Stop-cascade, `task_append` modes and background-task semantics are unusually well specified | `docs/tui-capabilities.md:157` |
+| A6 | Medium | No cross-process per-file lock; `edit` ignores the stale-read ledger, so concurrent editors can race | `file-read-ledger.ts:143`, `local-pi-tools.ts:365` |
 
 ## Axis 4 — Context and long-term memory
 
@@ -638,14 +673,14 @@ tested* capability, not internal potential.
 | --- | --- | --- | --- | --- | --- |
 | Automation and steerability | 35% | 3.0 — schema, exit codes, diagnostics; Windows and SDK exposure hold it back | 4.0 — broadest flag surface, hooks, budgets, worktrees | 3.0 — clean exec contract, thin approval/limit surface | 3.0 — clear exit codes, ACP, approval modes |
 | Connectivity and ecosystem | 25% | 3.5 — 35 providers, proxy, MCP client, ACP | 3.0 — MCP plus plugins, narrower models | 2.5 — OpenAI-centric, MCP client | 3.0 — MCP, extensions, routing |
-| Agents and swarms | 20% | 2.5 — strong runtime and ACP control, no reachable worktrees, no SDK control | 4.0 — agent files, worktrees, concurrency | 3.0 — agent threads with caps | 2.5 — agents/skills, experimental worktree |
+| Agents and swarms | 20% | 3.0 — runtime, ACP control and worktrees exist; no CLI/ACP switch, no SDK control | 4.0 — agent files, worktrees, concurrency | 3.0 — agent threads with caps | 2.5 — agents/skills, experimental worktree |
 | Context and memory | 20% | 3.5 — formula compaction, dedicated model, two memory generations | 3.5 — best-documented survival rules | 3.0 — compaction plus AGENTS.md | 3.0 — thresholds, hierarchy, experimental memory |
-| **Weighted** | 100% | **3.13** | **3.63** | **2.88** | **2.90** |
+| **Weighted** | 100% | **3.23** | **3.63** | **2.88** | **2.90** |
 
-Read the weighted row carefully: `mcode` is second, half a point behind Claude Code and ahead of
-Codex and Gemini, and its deficit is concentrated in two engineering gaps (Windows acceptance,
-unreachable worktree isolation) plus one packaging gap (SDKs that hide the product). A quarter of
-Track B work moves the top score.
+Read the weighted row carefully: `mcode` is second, four tenths of a point behind Claude Code and
+ahead of Codex and Gemini, and its deficit is concentrated in two engineering gaps (Windows
+acceptance, no worktree switch on the automation surfaces) plus one packaging gap (SDKs that hide
+the product). A quarter of Track B work moves the top score.
 
 The score changed twice during drafting, because the first pass was written before the source
 sweep and assumed the SDK's Phase 1 list was the product's feature list. It is not. Scores in a
@@ -732,11 +767,12 @@ typed error carrying the Ajv message.
 This replaces the larger "build structured output" proposal that an earlier draft contained. It is
 a packaging fix, not a runtime feature.
 
-### B5 — Worktree isolation
+### B5 — Worktree switch on `exec` and ACP
 
-Wire the existing `createIsolatedWorktree` capability into `exec` and ACP, and stop passing
-`false` in the fork flows. Mirror the competitors' flag shape (`--worktree`/`-w`); the flag name is
-functional and not a copyrightable surface. `[E1]` `[E2]` `[E3]`
+Expose the existing run-location modes (`new-worktree`/`existing-worktree`) on `exec` and in ACP
+`session/fork`, instead of forcing `createIsolatedWorktree: false`. Mirror the competitors' flag
+shape (`--worktree`/`-w`); the flag name is functional and not a copyrightable surface. `[E1]`
+`[E2]` `[E3]`
 
 Acceptance: two sessions on one repository create two worktrees, neither sees the other's edits,
 and removing a session removes its worktree only when it is clean. A failed fork compensates
@@ -822,9 +858,9 @@ This blueprint was drafted against four lenses before publication.
   compares anything, because comparing an SDK's Phase 1 list against a competitor's CLI produced a
   wrong conclusion in the first draft.
 - **Blind-spot scan.** Three omissions were found and added: the version disagreement inside the
-  repository, the stream-idle figure that is wrong by a factor of twelve, and the fact that
-  isolated worktrees exist but are disabled. A fourth — cost and latency — is declared out of scope
-  instead of guessed.
+  repository, the stream-idle figure that is wrong by a factor of twelve, and the difference
+  between capability and exposure on the worktree and SDK surfaces. A fourth — cost and latency —
+  is declared out of scope instead of guessed.
 - **3D view.** Near: every `mcode` claim has a path or a test. Middle: one runtime, child sessions,
   two transports, three surfaces — the architecture explains why capability and exposure diverge.
   Far: the release pipeline, not the code, is what blocks Windows, and that is a review-capacity
@@ -834,7 +870,9 @@ This blueprint was drafted against four lenses before publication.
   published contract and stays valid; Track B is gated on evidence (acceptance reports, CI runs)
   rather than on the comparison table. The comparison is context, not the plan. A second objection
   — that the first draft's score was wrong — is answered by leaving the correction visible rather
-  than silently editing the number.
+  than silently editing the number. A late source sweep corrected Axis 3 once more: worktree
+  creation and session-level locking exist and are reachable through other tools, so the finding is
+  "no switch on the automation surfaces", not "no worktrees".
 
 ## Appendix A — Unmerged Windows branches
 
