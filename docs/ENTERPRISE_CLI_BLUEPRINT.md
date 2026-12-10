@@ -462,8 +462,8 @@ not broadcast to the parent, and child turns own their own tasks. `[V]`
 | --- | --- | --- | --- | --- |
 | Isolation unit | Child session, same process `[V]` | Separate context window; optional worktree `[E6]` | Separate agent thread `[E8]` | Agent/skill sessions `[E3]` |
 | Parent sees | Final result plus hook events `[V]` | Summary only `[E6]` | Collected results `[E8]` | Result |
-| Concurrency cap | Not documented as a configurable pool `[N]` | ≥20 by default, env-raised `[E6]` | `agents.max_concurrent_threads_per_session` `[E8]` | not documented `[E3]` |
-| Nesting depth | Not documented `[N]` | 3 by default `[E6]` | `agents.max_depth` default 1 `[E8]` | not documented `[E3]` |
+| Concurrency cap | `subagent.maxConcurrentPerSession`, default 4, re-read on every admission `[V]` | ≥20 by default, env-raised `[E6]` | `agents.max_concurrent_threads_per_session` `[E8]` | not documented `[E3]` |
+| Nesting depth | No documented depth setting `[N]` | 3 by default `[E6]` | `agents.max_depth` default 1 `[E8]` | not documented `[E3]` |
 | Per-agent model | Per-session model resolution `[V]` | `model` in agent frontmatter `[E6]` | `default_subagent_model` `[E8]` | not documented `[E3]` |
 | Agent definition file | Built-in agents only `[N]` | Markdown + YAML frontmatter `[E6]` | TOML per agent `[E8]` | not documented `[E3]` |
 
@@ -526,7 +526,7 @@ to leave open for a fleet.
 | --- | --- | --- | --- |
 | A1 | High | Isolated worktrees exist in the runtime but are disabled in every user-facing path | `session-fork-flow.ts:61`, `acp/agent.ts:931` |
 | A2 | High | Steering and fork exist in the runtime and ACP, but not in the SDK | `packages/code-sdk/README.md:334` |
-| A3 | Medium | Subagent concurrency and nesting limits are undocumented, so a controller cannot size a pool | `[N]` |
+| A3 | Low | Subagent concurrency is configurable (`maxConcurrentPerSession`, default 4) but undocumented, and there is no documented nesting-depth bound | `packages/config/src/subagent-config.ts:3` |
 | A4 | Low | No per-agent definition format comparable to Claude's agent files or Codex's agent TOML | `[E6]` `[E8]` |
 | A5 | Info | Stop-cascade and background-task semantics are unusually well specified | `docs/tui-capabilities.md:157` |
 
