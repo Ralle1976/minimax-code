@@ -27,5 +27,5 @@ export const cliExternalModules = [
   '@larksuiteoapi/node-sdk',
 ];
 
-export const cliReleaseTargets = ['ubuntu-latest', 'macos-latest'].flatMap(os =>
+export const cliReleaseTargets = ['ubuntu-latest', 'macos-latest', 'windows-latest'].flatMap(os =>
   ['22.19.0', '24.2.0', '25', '26'].map(node => ({ os, node })));

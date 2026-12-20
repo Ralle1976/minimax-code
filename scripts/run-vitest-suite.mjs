@@ -24,6 +24,9 @@ environment.LANG = "C";
 environment.LANGUAGE = "C";
 environment.LC_ALL = "C";
 environment.LC_MESSAGES = "C";
+// These pins never reach Node's ICU on Windows, where the default locale comes
+// from the OS. Intl-sensitive assertions must therefore expect the resolved
+// host locale on win32 instead of a pin-derived one (test/source-sync.test.mjs).
 if (process.platform === "win32") {
   environment.TEMP = environment.TMP = realpathSync.native(tmpdir());
 }

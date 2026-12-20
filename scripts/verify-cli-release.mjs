@@ -13,7 +13,8 @@ import {
   failedInstallReport,
   installedPackageRoot,
   npmInstallCommand,
-  removeTemporaryDirectory,
+  removeTemporaryDirectoryAfter,
+  sqliteProbeCommand,
   writeInstallReport,
 } from './lib/cli-release-install.mjs';
 
@@ -28,6 +29,7 @@ const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encodin
 const reportDir = process.env.MCODE_VERIFY_REPORT_DIR;
 const report = { version, revision, sha256, platform: process.platform, arch: process.arch, node: process.version };
 const temporary = mkdtempSync(path.join(tmpdir(), 'mcode-package-install-'));
+let failure;
 try {
   // No global install or real user profile is modified. Dependencies and the
   // generated npm launcher must resolve from this fresh installation alone.
@@ -69,9 +71,12 @@ try {
     { cwd: home, env, encoding: 'utf8', timeout: 30000, ...launcher.options });
   assert.equal(result.trim(), version);
   const require = createRequire(path.join(installed, 'package.json'));
-  const Database = require('better-sqlite3');
-  const db = new Database(':memory:');
-  try { assert.equal(db.prepare('select 42 as value').get().value, 42); } finally { db.close(); }
+  // The probe runs in a child process so better-sqlite3's native module never
+  // locks the temporary directory in this process; in-process loading kept
+  // Windows cleanup in EPERM until exit.
+  const probe = sqliteProbeCommand({ execPath: process.execPath, installed });
+  assert.equal(execFileSync(probe.command, probe.args,
+    { cwd: probe.options.cwd, env, encoding: 'utf8', timeout: 30000 }).trim(), '42');
   assert.match(execFileSync(require('@vscode/ripgrep').rgPath, ['--version'], { encoding: 'utf8' }), /ripgrep/);
   execFileSync(process.execPath, ['--test', 'test/smoke.test.mjs', 'test/byok.test.mjs'], {
     cwd: root, env: { ...env, MCODE_TEST_CLI: path.join(installed, 'cli.js') }, stdio: 'inherit', timeout: 240000,
@@ -81,8 +86,15 @@ try {
 } catch (error) {
   // Supervisors read the report even on failure; the error text identifies
   // the step (checksum, install, launcher, runtime, or smoke) that failed.
+  failure = error;
   if (reportDir) writeInstallReport(reportDir, failedInstallReport(report, error));
   throw error;
 } finally {
-  await removeTemporaryDirectory(temporary);
+  // A failed cleanup must never replace the step failure it follows; on the
+  // success path a leftover directory is itself the failing step.
+  await removeTemporaryDirectoryAfter(failure, temporary, {
+    reportFailure: (cleanupFailure) => {
+      if (reportDir) writeInstallReport(reportDir, failedInstallReport(report, cleanupFailure));
+    },
+  });
 }

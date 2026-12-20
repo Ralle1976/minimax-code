@@ -21,7 +21,7 @@ export function validateReleaseReports({ archive, reports, version, revision }) 
     assert.equal(installation.version, version);
     assert.equal(installation.revision, revision);
     assert.equal(installation.sha256, sha256);
-    assert.equal(installation.platform, target.os.startsWith('ubuntu') ? 'linux' : 'darwin');
+    assert.equal(installation.platform, target.os.startsWith('ubuntu') ? 'linux' : target.os.startsWith('windows') ? 'win32' : 'darwin');
     assert.ok(installation.node === `v${target.node}` || installation.node.startsWith(`v${target.node}.`));
   }
   return sha256;
@@ -46,7 +46,7 @@ mcode --version
 
 Requires Node.js 22.19+ (22.x), 24.2+ (24.x), 25 or 26 and network access to public npm for runtime dependencies. Native dependencies may require a C/C++ toolchain and Python when no prebuilt binary is available.
 
-The same archive passed npm installation and offline CLI/BYOK tests on Linux and macOS across the supported Node lines. Windows and live-service acceptance were not run. This package shares the official npm CLI's package name and user data. Install future GitHub archives explicitly; the built-in updater follows the npm registry channel.
+The same archive passed npm installation and offline CLI/BYOK tests on Linux, macOS, and Windows across the supported Node lines. Live-service acceptance was not run. This package shares the official npm CLI's package name and user data. Install future GitHub archives explicitly; the built-in updater follows the npm registry channel.
 `);
   // An existing release is never overwritten. Upload to a draft so failures
   // cannot expose a release with missing assets; maintainers can inspect/retry.

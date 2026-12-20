@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +13,8 @@ import {
   npmCliEntryPath,
   npmInstallCommand,
   removeTemporaryDirectory,
+  removeTemporaryDirectoryAfter,
+  sqliteProbeCommand,
   writeInstallReport,
 } from "../scripts/lib/cli-release-install.mjs";
 
@@ -181,5 +184,77 @@ describe("temporary directory removal", () => {
       /busy/,
     );
     assert.equal(calls, 3);
+  });
+
+  it("passes fs-level retry options for short Windows handle windows", async () => {
+    const rmCalls = [];
+    const rm = (dir, options) => {
+      rmCalls.push(options);
+    };
+    await removeTemporaryDirectory("/tmp/dir", { rm });
+    assert.equal(rmCalls.length, 1);
+    assert.equal(rmCalls[0].maxRetries, 4);
+    assert.equal(rmCalls[0].retryDelay, 100);
+  });
+});
+
+describe("sqlite installation probe", () => {
+  it("invokes node with the installed package as the module resolution root", () => {
+    const probe = sqliteProbeCommand({ execPath: "C:\\tools\\node.exe", installed: "C:\\install" });
+    assert.equal(probe.command, "C:\\tools\\node.exe");
+    assert.equal(probe.args[0], "-e");
+    assert.match(probe.args[1], /better-sqlite3/);
+    assert.equal(probe.options.cwd, "C:\\install");
+  });
+
+  it("resolves better-sqlite3 from the installation in a child process", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "mcode-sqlite-probe-"));
+    try {
+      const installed = path.join(home, "installed");
+      mkdirSync(path.join(installed, "node_modules", "better-sqlite3"), { recursive: true });
+      writeFileSync(
+        path.join(installed, "node_modules", "better-sqlite3", "package.json"),
+        JSON.stringify({ name: "better-sqlite3", main: "index.js" }),
+      );
+      writeFileSync(
+        path.join(installed, "node_modules", "better-sqlite3", "index.js"),
+        "module.exports = class Database { prepare() { return { get: () => ({ value: 42 }) }; } close() {} };",
+      );
+      const probe = sqliteProbeCommand({ execPath: process.execPath, installed });
+      const output = execFileSync(probe.command, probe.args, {
+        cwd: probe.options.cwd,
+        encoding: "utf8",
+      });
+      assert.equal(output.trim(), "42");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("post-step temporary directory cleanup", () => {
+  it("never replaces the original step failure with cleanup contention", async () => {
+    const warnings = [];
+    const remove = async () => {
+      throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    };
+    await removeTemporaryDirectoryAfter(new Error("sqlite probe failed"), "/tmp/dir", {
+      remove,
+      warn: (message) => warnings.push(message),
+    });
+    assert.deepEqual(warnings, ["Temporary directory cleanup failed: EPERM: operation not permitted"]);
+  });
+
+  it("reports a leftover directory as the failing step after a successful run", async () => {
+    const reported = [];
+    const remove = async () => {
+      throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+    };
+    await assert.rejects(
+      removeTemporaryDirectoryAfter(null, "/tmp/dir", { remove, reportFailure: (error) => reported.push(error) }),
+      /Temporary directory cleanup failed: EBUSY: resource busy/,
+    );
+    assert.equal(reported.length, 1);
+    assert.match(reported[0].message, /Temporary directory cleanup failed/);
   });
 });

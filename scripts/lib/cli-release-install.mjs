@@ -93,18 +93,60 @@ export function writeInstallReport(reportDir, payload) {
 const transientRemovalCodes = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY', 'EACCES']);
 
 // Windows keeps directories briefly locked by antivirus, search indexing, and
-// still-exiting child processes, so a deletion may need a few attempts.
+// still-exiting child processes, so a deletion may need a few attempts. The
+// fs-level retries handle short handle windows before the attempt loop runs.
 export async function removeTemporaryDirectory(
   directory,
   { attempts = 8, delayMs = 250, rm = rmSync, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {},
 ) {
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      rm(directory, { recursive: true, force: true });
+      rm(directory, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
       return;
     } catch (error) {
       if (!transientRemovalCodes.has(error.code) || attempt === attempts) throw error;
     }
     await sleep(delayMs);
+  }
+}
+
+/**
+ * Loading better-sqlite3 in this process would keep its native module locked
+ * on Windows until exit, so the installation probe runs in a child process and
+ * the temporary directory can be removed immediately afterwards.
+ */
+export function sqliteProbeCommand({ execPath, installed }) {
+  return {
+    command: execPath,
+    args: [
+      '-e',
+      "const db = new (require('better-sqlite3'))(':memory:'); " +
+      "process.stdout.write(String(db.prepare('select 42 as value').get().value)); " +
+      'db.close();',
+    ],
+    options: { cwd: installed },
+  };
+}
+
+/**
+ * Cleanup runs after every step. A cleanup failure that follows a step failure
+ * is lock contention noise and must never replace the original error; after a
+ * successful run a leftover directory is a real failure, reported as one.
+ */
+export async function removeTemporaryDirectoryAfter(
+  failure,
+  directory,
+  { remove = removeTemporaryDirectory, warn = (message) => console.warn(message), reportFailure } = {},
+) {
+  try {
+    await remove(directory);
+  } catch (error) {
+    if (failure) {
+      warn(`Temporary directory cleanup failed: ${error.message}`);
+      return;
+    }
+    const cleanupFailure = new Error(`Temporary directory cleanup failed: ${error.message}`);
+    reportFailure?.(cleanupFailure);
+    throw cleanupFailure;
   }
 }

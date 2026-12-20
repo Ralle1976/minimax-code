@@ -514,7 +514,7 @@ test('CLI publication requires every supported installation receipt for the exac
     mkdirSync(directory, { recursive: true });
     writeFileSync(path.join(directory, 'package-install.json'), JSON.stringify({
       status: 'PASS', version: '0.4.13', revision, sha256,
-      platform: target.os.startsWith('ubuntu') ? 'linux' : 'darwin', node: `v${target.node}`,
+      platform: target.os.startsWith('ubuntu') ? 'linux' : target.os.startsWith('windows') ? 'win32' : 'darwin', node: `v${target.node}`,
     }));
     writeFileSync(path.join(directory, 'verification.json'), JSON.stringify({
       status: 'PASS', profile: 'package', revision, gates: [{ name: 'test:release-package', status: 'PASS' }],
@@ -779,7 +779,7 @@ test('documentation and archive profiles preserve their required validation gate
   assert.equal(archive.status, 0, archive.stderr);
   assert.deepEqual(archive.stdout.trim().split('\n'), full.filter(g => g !== 'export source preview'));
   const packageProfile = f.run(['--profile', 'package', '--list']);
-  if (['linux', 'darwin'].includes(process.platform)) {
+  if (['linux', 'darwin', 'win32'].includes(process.platform)) {
     assert.equal(packageProfile.status, 0, packageProfile.stderr);
     assert.equal(packageProfile.stdout.trim(), 'test:release-package');
   } else assert.notEqual(packageProfile.status, 0);
@@ -1049,6 +1049,13 @@ test('suite runner pins its locale, preserves gate arguments and canonicalizes W
   writeFileSync(path.join(root, 'node_modules/vitest/cli.cjs'), 'console.log(JSON.stringify({args:process.argv.slice(2),temp:process.env.TEMP,tmp:process.env.TMP,cwd:process.cwd(),lang:process.env.LANG,language:process.env.LANGUAGE,lcAll:process.env.LC_ALL,lcMessages:process.env.LC_MESSAGES,locale:Intl.DateTimeFormat().resolvedOptions().locale})); process.exit(17);');
   const alias = path.join(root, 'temporary-alias');
   symlinkSync(path.join(root, 'temporary'), alias, process.platform === 'win32' ? 'junction' : 'dir');
+  // On a Windows host, Node's ICU resolves the default locale from the OS and
+  // ignores the LANG/LC_* pins for every simulated platform below; the resolved
+  // host locale is the only deterministic expectation. POSIX hosts map the "C"
+  // pins to ICU's en-US default.
+  const pinnedLocale = process.platform === 'win32'
+    ? new Intl.DateTimeFormat().resolvedOptions().locale
+    : 'en-US';
   for (const platform of ['linux', 'darwin', 'win32']) {
     const preload = path.join(root, 'platform.cjs');
     writeFileSync(preload, `Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });`);
@@ -1081,7 +1088,13 @@ test('suite runner pins its locale, preserves gate arguments and canonicalizes W
         lcMessages: child.lcMessages,
         locale: child.locale,
       },
-      { lang: 'C', language: 'C', lcAll: 'C', lcMessages: 'C', locale: 'en-US' },
+      {
+        lang: 'C',
+        language: 'C',
+        lcAll: 'C',
+        lcMessages: 'C',
+        locale: pinnedLocale,
+      },
     );
   }
 });

@@ -190,6 +190,18 @@ test(
       NODE_OPTIONS: `--import=${new URL("./network-deny.mjs", import.meta.url).href}`,
     };
     let commandSequence = 0;
+    // verify-cli-release.mjs runs this suite under MCODE_DISABLE_TELEMETRY to
+    // keep the npm installation isolated, but that switch also suppresses the
+    // managed catalog refresh this fixture asserts on. Developer shells can
+    // export the same switches, so drop them case-insensitively instead of
+    // inheriting them into the CLI under test.
+    const stripOfflineAndTelemetrySwitches = (environment) => {
+      const child = { ...environment };
+      for (const name of Object.keys(child)) {
+        if (/^(mcode_offline|mcode_disable_telemetry|do_not_track)$/i.test(name)) delete child[name];
+      }
+      return child;
+    };
     async function run(args, environment = process.env) {
       const startedAt = Date.now();
       const label = args.slice(0, 2).join(" ");
@@ -201,7 +213,7 @@ test(
       return new Promise((resolve, reject) => {
         const child = spawn(process.execPath, [cli, ...commandArgs], {
           cwd: workspaceDir,
-          env: { ...withoutProxyEnvironment(environment), ...env },
+          env: stripOfflineAndTelemetrySwitches({ ...withoutProxyEnvironment(environment), ...env }),
           stdio: ["ignore", "pipe", "pipe"],
         });
         let stdout = "",
