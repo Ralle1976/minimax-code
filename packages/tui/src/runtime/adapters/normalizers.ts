@@ -143,6 +143,7 @@ export function normalizeAccountStatus(raw: Record<string, unknown>): TuiAccount
   const selection = readRecord(raw.selection) ?? {};
   const provider = readRecord(raw.provider) ?? {};
   const auth = readRecord(raw.auth) ?? {};
+  const memory = readRecord(raw.memory) ?? {};
   const warnings = Array.isArray(raw.warnings)
     ? raw.warnings.filter((warning): warning is string => typeof warning === 'string')
     : [];
@@ -191,6 +192,7 @@ export function normalizeAccountStatus(raw: Record<string, unknown>): TuiAccount
     tokenPlanQuotaState,
     tokenPlanQuota,
     warnings,
+    memoryNotice: readString(memory, ['notice']),
   });
 }
 
@@ -243,6 +245,7 @@ export function normalizeRuntimeDiagnostics(raw: Record<string, unknown>): TuiRu
   const provider = readRecord(raw.provider) ?? {};
   const auth = readRecord(raw.auth) ?? {};
   const byok = readRecord(raw.byok) ?? {};
+  const memory = readRecord(raw.memory) ?? {};
   return compact({
     status: readString(raw, ['status']),
     surface: readString(raw, ['surface']),
@@ -265,6 +268,7 @@ export function normalizeRuntimeDiagnostics(raw: Record<string, unknown>): TuiRu
     warnings: Array.isArray(raw.warnings)
       ? raw.warnings.filter((warning): warning is string => typeof warning === 'string')
       : [],
+    memoryNotice: readString(memory, ['notice']),
   });
 }
 

@@ -204,7 +204,10 @@ export function createTuiAccountStatusInspection(
       ? { label: 'Loading account…', tone: 'neutral' }
       : accountStatusBadge(status),
     sections,
-    warnings: account?.warnings.map(safe),
+    warnings: [
+      ...(account?.warnings ?? []).map(safe),
+      ...(account?.memoryNotice ? [safe(account.memoryNotice)] : []),
+    ],
     footer: 'Current configuration · /usage for details',
     visualization: { kind: 'status', ...(quotaRows.length ? { quotaRows } : {}) },
   };
@@ -423,6 +426,20 @@ export function createTuiRuntimeInspection(
             {
               title: 'Issues',
               rows: issues.map((issue) => ({ label: 'Issue', value: issue, tone: statusTone })),
+            },
+          ]
+        : []),
+      ...(diagnostics.memoryNotice
+        ? [
+            {
+              title: 'Memory',
+              rows: [
+                {
+                  label: 'Memory',
+                  value: safe(diagnostics.memoryNotice),
+                  tone: 'warning' as const,
+                },
+              ],
             },
           ]
         : []),

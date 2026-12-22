@@ -40,6 +40,7 @@ import {
   replyLocalPermissionRequests,
   type LocalPermissionRouteContext,
 } from "./routes/permissions.js";
+import { isCliRestrictedRuntime } from "./hosted-agent-capability-factory.js";
 import type {
   LocalRuntimeCapabilities,
   LocalRuntimeSurfaceCapabilities,
@@ -1169,6 +1170,11 @@ export function buildRuntimeDoctorSnapshot(input: {
       providerId === "minimax" && allowsManagedMinimaxProviderOverride(),
   });
   const warnings = validateRuntimeConfigFile(configPath, input.config);
+  const memory = memoryGateNotice({
+    configPath,
+    runtimeOwnerKind: input.runtimeOwnerKind,
+    capabilities: input.capabilities,
+  });
   const tokenPresent = Boolean(input.authContext?.accessToken?.trim());
   const apiKeyPresent = Boolean(
     typeof providerOptions?.apiKey === "string" &&
@@ -1240,8 +1246,44 @@ export function buildRuntimeDoctorSnapshot(input: {
     },
     capabilities: input.capabilities,
     surfaces: input.surfaces,
+    ...(memory ? { memory } : {}),
     warnings,
   };
+}
+
+/**
+ * Embedded command-line owners run without a Scheduler and keep memory off, so a config.yaml
+ * that turns it on is reported instead of silently ignored. The TUI projects `memory.enabled`
+ * to false before the Runtime reads the config, which is why the user's own file is the source.
+ */
+function memoryGateNotice(input: {
+  configPath: string;
+  runtimeOwnerKind: string;
+  capabilities: Record<string, unknown>;
+}): { configured: true; available: false; notice: string } | undefined {
+  if (!isCliRestrictedRuntime(input.runtimeOwnerKind, input.capabilities.cliEmbedded === true)) {
+    return undefined;
+  }
+  if (readConfiguredMemoryEnabled(input.configPath) !== true) return undefined;
+  return {
+    configured: true,
+    available: false,
+    notice:
+      "memory.enabled is true in config.yaml, but this CLI/TUI runtime keeps memory off: embedded command-line owners run without a Scheduler. Memory runs in the Desktop app only.",
+  };
+}
+
+/** The user's own `memory.enabled`; anything but a real boolean counts as not configured. */
+function readConfiguredMemoryEnabled(configPath: string): boolean | undefined {
+  try {
+    const parsed = yaml.load(readFileSync(configPath, "utf-8"));
+    if (parsed === null || typeof parsed !== "object") return undefined;
+    const enabled = (parsed as { memory?: { enabled?: unknown } }).memory?.enabled;
+    return typeof enabled === "boolean" ? enabled : undefined;
+  } catch {
+    // An unreadable file is already reported by validateRuntimeConfigFile.
+    return undefined;
+  }
 }
 
 function validateRuntimeConfigFile(

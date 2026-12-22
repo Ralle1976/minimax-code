@@ -329,6 +329,7 @@ function formatDiagnostics(
     `Authentication: ${diagnostics.authMode ?? 'unknown'}`,
     `Managed token: ${presence(diagnostics.managedTokenPresent)}`,
     `API key: ${presence(diagnostics.apiKeyPresent)}`,
+    ...(diagnostics.memoryNotice ? [`Memory: ${diagnostics.memoryNotice}`] : []),
     ...(diagnostics.warnings.length === 0
       ? ['Warnings: none']
       : ['Warnings:', ...diagnostics.warnings.map((warning) => `- ${warning}`)]),
@@ -349,6 +350,7 @@ function formatStatus(
     `Model source: ${account.modelSource ?? 'unknown'}`,
     `Authentication: ${account.authMode ?? 'unknown'}`,
     `Managed token: ${account.managedTokenPresent === undefined ? 'unknown' : account.managedTokenPresent ? 'present' : 'missing'}`,
+    ...(account.memoryNotice ? [`Memory: ${account.memoryNotice}`] : []),
     ...(account.warnings.length === 0
       ? ['Warnings: none']
       : ['Warnings:', ...account.warnings.map((warning) => `- ${warning}`)]),
