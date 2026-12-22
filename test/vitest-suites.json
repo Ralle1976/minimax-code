@@ -318,7 +318,9 @@
       "packages/tui/test/unit/runtime-ptc-default.test.ts",
       "packages/tui/test/unit/tui-bunny-library.test.ts",
       "packages/tui/test/unit/tui-bunny-space.test.ts",
-      "packages/tui/test/unit/tui/controller/product/bunny-context-reset.test.ts"
+      "packages/tui/test/unit/tui/controller/product/bunny-context-reset.test.ts",
+      "packages/tui/test/unit/tui/controller/projection/status-metrics-flow.test.ts",
+      "packages/tui/test/unit/runtime-context-snapshot.test.ts"
     ],
     "status-contract": [
       "packages/tui/test/unit/tui-build-mode-contract.test.ts"

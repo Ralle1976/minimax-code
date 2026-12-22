@@ -81,6 +81,8 @@ export class TuiStatusMetricsFlow {
     const contextSnapshot = await Promise.resolve()
       .then(() => getContextSnapshot.call(this.options.runtime, sessionId))
       .catch(() => undefined);
+    // A failed read keeps the last good snapshot; clearing it would drop the context meter.
+    if (!contextSnapshot) return;
     if (sequence !== this.contextRefreshSequence || this.options.currentSessionId() !== sessionId)
       return;
     this.options.apply({ contextSnapshot });
