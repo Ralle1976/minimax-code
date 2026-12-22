@@ -24,7 +24,12 @@ import {
 } from '@mavis/config';
 import { ThinkingLevel, type IAgentConfig, type IModelRef } from '@mavis/protocol';
 import type { ManagedBackendRoutingContext } from '@mavis/agent-tools/desktop';
-import { withOpenCodeGoHeaders, withOpenRouterAttributionHeaders } from '@mavis/shared';
+import {
+  isCommandCodeApiUrl,
+  withCommandCodeSessionHeaders,
+  withOpenCodeGoHeaders,
+  withOpenRouterAttributionHeaders,
+} from '@mavis/shared';
 
 import {
   ModelLoginRequiredError,
@@ -298,9 +303,13 @@ export class LocalModelResolver implements LocalModelResolverLike {
       maxTokens,
       maxRequestBodyBytes,
       headers: buildLocalProviderHeaders({
-        headers: withOpenCodeGoHeaders(
+        headers: withCommandCodeSessionHeaders(
           baseUrl,
-          withOpenRouterAttributionHeaders(baseUrl, input.configHeaders),
+          withOpenCodeGoHeaders(
+            baseUrl,
+            withOpenRouterAttributionHeaders(baseUrl, input.configHeaders),
+            input.sessionId,
+          ),
           input.sessionId,
         ),
         managedProvider: input.managedProvider,
@@ -706,7 +715,7 @@ function buildResolvedModel(scope: {
 }): Model<Api> {
   const { input, contextWindow, maxTokens, baseUrl, thinking } = scope;
   const thinkingLevelMap = resolvedThinkingLevelMap(thinking);
-  const compat = resolvedModelCompatibility(input, thinking);
+  const compat = resolvedModelCompatibility(input, thinking, baseUrl);
   const capabilities = input.modelRef.capabilities as LocalModelRefCapabilities | undefined;
   const maxImagesPerRequest =
     normalizeMaxImagesPerRequest(capabilities?.max_images_per_request) ??
@@ -766,6 +775,7 @@ function resolvedThinkingLevelMap(thinking: ResolvedThinking): ThinkingLevelMap 
 function resolvedModelCompatibility(
   input: FinishResolveInput,
   thinking: ResolvedThinking,
+  baseUrl: string,
 ): Model<Api>['compat'] | undefined {
   let thinkingCompat: Model<Api>['compat'] | undefined = thinking.completionsThinkingCompat;
   if (
@@ -775,14 +785,30 @@ function resolvedModelCompatibility(
     thinkingCompat = { forceAdaptiveThinking: true };
   }
   const firstPartyMinimaxMessages = isFirstPartyMinimaxMessagesRoute(input.api, input.provider);
-  const base = firstPartyMinimaxMessages
-    ? { ...thinkingCompat, supportsLongCacheRetention: false }
-    : thinkingCompat;
   // Pi applies any field present on `model.compat` ahead of its own provider/baseUrl
   // detection, so a provider config that declares its upstream protocol surface wins
   // over a fingerprint the gateway host has already masked.
-  if (!input.modelCompat) return base;
-  return { ...base, ...input.modelCompat };
+  const declared: Model<Api>['compat'] = {
+    ...thinkingCompat,
+    ...(firstPartyMinimaxMessages ? { supportsLongCacheRetention: false } : {}),
+    ...commandCodeSessionAffinityCompat(input.api, baseUrl),
+    ...input.modelCompat,
+  };
+  return Object.keys(declared).length > 0 ? declared : undefined;
+}
+
+/**
+ * Command Code keeps a conversation on one replica, and the two protocols that
+ * gate their affinity headers behind a compat flag get it by default. An
+ * explicit per-model override still wins and every other host keeps pi's own
+ * detection; `openai-responses` always sends its `session_id` and has no flag.
+ */
+function commandCodeSessionAffinityCompat(
+  api: Api,
+  baseUrl: string,
+): Model<Api>['compat'] | undefined {
+  if (api !== 'openai-completions' && api !== 'anthropic-messages') return undefined;
+  return isCommandCodeApiUrl(baseUrl) ? { sendSessionAffinityHeaders: true } : undefined;
 }
 
 function resolveModelStream(

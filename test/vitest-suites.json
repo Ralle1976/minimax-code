@@ -306,6 +306,8 @@
       "packages/mcode-tools-host/test/unit/launcher-isolation.test.ts",
       "packages/oauth-core/test/unit/auth-entry-permission.test.ts",
       "packages/shared/test/unit/base64.test.ts",
+      "packages/shared/test/unit/commandcode-session-headers.test.ts",
+      "packages/local-runtime-v2/test/integration/commandcode-session-header.integration.test.ts",
       "packages/shared/test/unit/local-resource-errors.test.ts",
       "packages/shared/test/unit/local-runtime-managed-skills.test.ts",
       "packages/shared/test/unit/next-step.test.ts",

@@ -45,6 +45,11 @@ export {
   withOpenRouterAttributionHeaders,
 } from './openrouter-attribution.js';
 export {
+  COMMAND_CODE_SESSION_HEADER,
+  isCommandCodeApiUrl,
+  withCommandCodeSessionHeaders,
+} from './commandcode-session-headers.js';
+export {
   isRetryableWindowsFileError,
   retryWindowsFileSystemOperation,
   type WindowsFileSystemRetryOptions,
