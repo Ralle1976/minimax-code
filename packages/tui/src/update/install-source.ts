@@ -12,7 +12,8 @@ import {
 import path from 'node:path';
 import spawn from 'cross-spawn';
 import {
-  stableHomebrewNodeToolchainPath,
+  isMiseShimPath,
+  stableNodeToolchainPath,
   stableProcessNodeExecutable,
 } from './homebrew-node-path.js';
 import { parseMcodeVersion } from './release.js';
@@ -360,8 +361,9 @@ function resolveRuntimeNpmForNativeShim(
   npmExecutable: string,
   runtimeExecutable: string,
 ): string | undefined {
-  // An npm that resolves to a native binary (e.g. vite-plus `vp`) has no npm-cli.js
-  // to bind; use the npm bundled with the selected Node. Script shims keep failing closed.
+  // An npm that resolves to a native binary (e.g. vite-plus `vp` or a mise shim)
+  // has no npm-cli.js to bind; use the npm bundled with the selected Node.
+  // Script shims keep failing closed.
   const fd = openSync(npmExecutable, 'r');
   const head = Buffer.alloc(2);
   try {
@@ -370,12 +372,19 @@ function resolveRuntimeNpmForNativeShim(
     closeSync(fd);
   }
   if (head.toString('latin1') === '#!') return undefined;
-  const runtimeDirectory = path.dirname(runtimeExecutable);
-  return [
-    path.join(runtimeDirectory, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-    path.join(runtimeDirectory, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-    path.join(runtimeDirectory, '..', 'lib64', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-  ].find((file) => existsSync(file) && statSync(file).isFile());
+  const runtimeDirectories = [path.dirname(runtimeExecutable)];
+  if (isMiseShimPath(runtimeExecutable)) {
+    runtimeDirectories.push(path.dirname(process.execPath));
+  }
+  for (const runtimeDirectory of runtimeDirectories) {
+    const cli = [
+      path.join(runtimeDirectory, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+      path.join(runtimeDirectory, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+      path.join(runtimeDirectory, '..', 'lib64', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    ].find((file) => existsSync(file) && statSync(file).isFile());
+    if (cli) return cli;
+  }
+  return undefined;
 }
 
 function resolvePnpmNpmShim(npmExecutable: string): string | undefined {
@@ -516,7 +525,13 @@ export function resolveMcodeNpmPrefixInstall(
     platform !== 'win32' && (parentName === 'lib' || parentName === 'lib64')
       ? platformPath.dirname(nodeModulesParent)
       : nodeModulesParent;
-  const receipt = findNpmPrefixReceipt(packagePrefix, identity.packageRoot, platform, platformPath);
+  const receipt = findNpmPrefixReceipt(
+    packagePrefix,
+    identity.packageRoot,
+    platform,
+    platformPath,
+    nodeExecutable,
+  );
   if (receipt) {
     if (receipt.packageName !== identity.packageName) return undefined;
     return receipt;
@@ -585,6 +600,7 @@ function findNpmPrefixReceipt(
   packageRoot: string,
   platform: NodeJS.Platform,
   platformPath: typeof path.posix | typeof path.win32,
+  fallbackNodeExecutable: string,
 ): McodeNpmPrefixInstall | undefined {
   let candidate = packagePrefix;
   for (let depth = 0; depth < 3; depth += 1) {
@@ -594,6 +610,7 @@ function findNpmPrefixReceipt(
       packageRoot,
       platform,
       platformPath,
+      fallbackNodeExecutable,
     );
     if (receipt) return receipt;
     const parent = platformPath.dirname(candidate);
@@ -609,6 +626,7 @@ function readNpmPrefixReceipt(
   packageRoot: string,
   platform: NodeJS.Platform,
   platformPath: typeof path.posix | typeof path.win32,
+  fallbackNodeExecutable: string,
 ): McodeNpmPrefixInstall | undefined {
   try {
     const raw = readFileSync(platformPath.join(prefix, 'install.json'), 'utf8').replace(
@@ -651,14 +669,27 @@ function readNpmPrefixReceipt(
       return undefined;
     }
     const distribution = resolveMcodeNpmDistribution(packageName, value.registry);
+    const nodeExecutable =
+      typeof value.nodeExecutable === 'string' && platformPath.isAbsolute(value.nodeExecutable)
+        ? canonicalReceiptNodeExecutable(value.nodeExecutable)
+        : undefined;
     // Installers resolved keg-only formulas (opt/node@<major>/bin/npm) into their
-    // Cellar keg; heal that path before `brew upgrade` makes the receipt unusable.
-    const npmExecutable = platformPath.isAbsolute(value.npmExecutable)
-      ? stableHomebrewNodeToolchainPath(value.npmExecutable)
+    // Cellar keg or mise versioned installs; heal or re-resolve before an upgrade
+    // leaves the receipt unusable.
+    const normalizedNpm = platformPath.isAbsolute(value.npmExecutable)
+      ? stableNodeToolchainPath(value.npmExecutable)
       : value.npmExecutable;
+    const npmExecutable = existsSync(normalizedNpm)
+      ? normalizedNpm
+      : resolveAdjacentNpmExecutable(
+          nodeExecutable ?? fallbackNodeExecutable,
+          platform,
+          platformPath,
+        );
     if (
       normalizeResolvedPath(value.prefix, platform) !== normalizeResolvedPath(prefix, platform) ||
       new URL(value.registry).href !== distribution.registry ||
+      !npmExecutable ||
       !existsSync(npmExecutable)
     ) {
       return undefined;
@@ -683,10 +714,6 @@ function readNpmPrefixReceipt(
         return undefined;
       }
     }
-    const nodeExecutable =
-      typeof value.nodeExecutable === 'string' && platformPath.isAbsolute(value.nodeExecutable)
-        ? canonicalReceiptNodeExecutable(value.nodeExecutable)
-        : undefined;
     return {
       executable: npmExecutable,
       packageName,
@@ -710,11 +737,26 @@ function isSupportedPrefixReceiptTag(
   );
 }
 
-function canonicalReceiptNodeExecutable(nodeExecutable: string): string | undefined {
+export function canonicalReceiptNodeExecutable(nodeExecutable: string): string | undefined {
   return (
-    usableNodeExecutable(stableHomebrewNodeToolchainPath(nodeExecutable)) ??
+    usableNodeExecutable(stableNodeToolchainPath(nodeExecutable)) ??
     usableNodeExecutable(nodeExecutable)
   );
+}
+
+function resolveAdjacentNpmExecutable(
+  nodeExecutable: string,
+  platform: NodeJS.Platform,
+  platformPath: typeof path.posix | typeof path.win32,
+): string | undefined {
+  const npmName = platform === 'win32' ? 'npm.cmd' : 'npm';
+  const candidate = platformPath.join(platformPath.dirname(nodeExecutable), npmName);
+  if (existsSync(candidate)) return candidate;
+  if (platform === process.platform) {
+    const fallback = platformPath.join(platformPath.dirname(process.execPath), npmName);
+    if (existsSync(fallback)) return fallback;
+  }
+  return undefined;
 }
 
 function usableNodeExecutable(nodeExecutable: string): string | undefined {

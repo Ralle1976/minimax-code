@@ -1,5 +1,6 @@
-import { stableHomebrewNodeToolchainPath } from '../../src/update/homebrew-node-path.js';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { stableProcessNodeExecutable } from '../../src/update/homebrew-node-path.js';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -30,6 +31,10 @@ import {
   resolveMcodePrefixModulesRoot,
   writeMcodePrefixUpdatePending,
 } from '../../src/update/prefix-update.js';
+import {
+  activateMcodeVersionedPrefixInstall,
+  createMcodeVersionedPrefixStagingPrefix,
+} from '../../src/update/versioned-prefix.js';
 
 describe('installer-owned npm runtime binding', () => {
   const target = 'nodejs/26.3.1/lib/node_modules/npm/bin/npm-cli.js';
@@ -89,7 +94,7 @@ describe('installer-owned npm runtime binding', () => {
       await expect(
         resolveLatestMcodeRegistryVersion('latest', {
           npmExecutable: npm,
-          runtimeExecutable: stableHomebrewNodeToolchainPath(process.execPath),
+          runtimeExecutable: stableProcessNodeExecutable(),
           distribution: resolveMcodeNpmDistribution('@minimax-ai/code'),
         }),
       ).resolves.toBe('1.2.4');
@@ -668,7 +673,7 @@ describe('MCode update install-source commands', () => {
       activePrefix: '/opt/minimax',
       packageName: '@minimax-ai/code',
       expectedVersion: '1.2.4',
-      runtimeExecutable: stableHomebrewNodeToolchainPath(process.execPath),
+      runtimeExecutable: stableProcessNodeExecutable(),
       npmExecutable: '/opt/minimax/runtime/node/bin/npm',
       registry: 'https://registry.npmjs.org/',
     });
@@ -1294,6 +1299,246 @@ describe('MCode update install-source commands', () => {
     ],
   ] as const)('recognizes npm global ownership for %s', (packageRoot, prefix, platform) => {
     expect(classifyNpmGlobalInstall(packageRoot, prefix, platform)).toBe('npm-global');
+  });
+});
+
+describe('mise Node path resilience and launcher fallback', () => {
+  it('generates POSIX launcher with MCODE_NODE override and command -v node fallback', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'mcode-launcher-posix-'));
+    try {
+      const prefix = path.join(root, 'prefix');
+      const staging = createMcodeVersionedPrefixStagingPrefix(prefix, '1.2.4', 'linux');
+      const pkgRoot = path.join(staging, 'lib', 'node_modules', '@minimax-ai', 'code');
+      const runtimeNode = path.join(root, 'node');
+      const runtimeNpm = path.join(root, 'npm');
+      mkdirSync(pkgRoot, { recursive: true });
+      writeFileSync(runtimeNode, '');
+      writeFileSync(runtimeNpm, '');
+      writeFileSync(
+        path.join(pkgRoot, 'package.json'),
+        JSON.stringify({
+          name: '@minimax-ai/code',
+          version: '1.2.4',
+          bin: { mcode: 'cli.js', 'mcode-tools': 'tools.js' },
+        }),
+      );
+      writeFileSync(path.join(pkgRoot, 'cli.js'), 'console.log("1.2.4");\n');
+      writeFileSync(path.join(pkgRoot, 'tools.js'), 'console.log("tools");\n');
+
+      const releasePrefix = activateMcodeVersionedPrefixInstall(
+        {
+          stagingPrefix: staging,
+          activePrefix: prefix,
+          packageName: '@minimax-ai/code',
+          expectedVersion: '1.2.4',
+          runtimeExecutable: runtimeNode,
+          npmExecutable: runtimeNpm,
+          registry: 'https://registry.npmjs.org/',
+        },
+        'linux',
+      );
+      const launcher = readFileSync(path.join(releasePrefix, '.mcode-launcher'), 'utf8');
+      expect(launcher).toContain('MCODE_NODE');
+      expect(launcher).toContain('command -v node');
+      expect(launcher).toContain('Node runtime is missing');
+      expect(launcher).toContain('exit 127');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32')(
+    'falls back via PATH and respects MCODE_NODE in Windows .mcode-launcher.cmd',
+    () => {
+      const root = mkdtempSync(path.join(os.tmpdir(), 'mcode-launcher-win-'));
+      try {
+        const prefix = path.join(root, 'prefix');
+        const staging = createMcodeVersionedPrefixStagingPrefix(prefix, '1.2.4', 'win32');
+        const pkgRoot = path.join(staging, 'node_modules', '@minimax-ai', 'code');
+        const pinnedNode = path.join(root, 'pinned', 'node.exe');
+        const fallbackDir = path.join(root, 'fallback');
+        const fallbackNode = path.join(fallbackDir, 'node.exe');
+        const runtimeNpm = path.join(root, 'pinned', 'npm.cmd');
+        mkdirSync(pkgRoot, { recursive: true });
+        mkdirSync(path.dirname(pinnedNode), { recursive: true });
+        mkdirSync(fallbackDir, { recursive: true });
+        writeFileSync(pinnedNode, readFileSync(process.execPath));
+        writeFileSync(fallbackNode, readFileSync(process.execPath));
+        writeFileSync(runtimeNpm, '@ECHO off\r\n');
+        writeFileSync(
+          path.join(pkgRoot, 'package.json'),
+          JSON.stringify({
+            name: '@minimax-ai/code',
+            version: '1.2.4',
+            bin: { mcode: 'cli.js', 'mcode-tools': 'tools.js' },
+          }),
+        );
+        writeFileSync(path.join(pkgRoot, 'cli.js'), 'console.log("1.2.4");\n');
+        writeFileSync(path.join(pkgRoot, 'tools.js'), 'console.log("tools");\n');
+
+        const releasePrefix = activateMcodeVersionedPrefixInstall(
+          {
+            stagingPrefix: staging,
+            activePrefix: prefix,
+            packageName: '@minimax-ai/code',
+            expectedVersion: '1.2.4',
+            runtimeExecutable: pinnedNode,
+            npmExecutable: runtimeNpm,
+            registry: 'https://registry.npmjs.org/',
+          },
+          'win32',
+        );
+        const cmdLauncher = path.join(releasePrefix, '.mcode-launcher.cmd');
+        const cmdScript = readFileSync(cmdLauncher, 'utf8');
+        expect(cmdScript).toContain('MCODE_NODE');
+        expect(cmdScript).toContain('FOR %%I IN (node.exe node.cmd)');
+
+        // Remove pinned node -> falls back to PATH node.exe
+        rmSync(pinnedNode);
+        const baseEnv = Object.fromEntries(
+          Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'path'),
+        );
+        const runCmd = (env: NodeJS.ProcessEnv) =>
+          spawnSync(
+            process.env.ComSpec ?? 'cmd.exe',
+            ['/d', '/s', '/c', `""${cmdLauncher}""`],
+            { encoding: 'utf8', env, windowsVerbatimArguments: true },
+          );
+        const viaPath = runCmd({ ...baseEnv, PATH: fallbackDir });
+        expect(viaPath.status).toBe(0);
+        expect(viaPath.stdout.trim()).toBe('1.2.4');
+
+        // Empty PATH -> exits 127 cleanly
+        const emptyDir = path.join(root, 'empty');
+        mkdirSync(emptyDir);
+        const missing = runCmd({ ...baseEnv, PATH: emptyDir });
+        expect(missing.status).toBe(127);
+        expect(missing.stderr).toMatch(/Node runtime is missing/u);
+
+        // Explicit MCODE_NODE override wins even when PATH is empty
+        const override = runCmd({ ...baseEnv, PATH: emptyDir, MCODE_NODE: fallbackNode });
+        expect(override.status).toBe(0);
+        expect(override.stdout.trim()).toBe('1.2.4');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('binds a native mise npm shim to the active Node bundled npm-cli.js', () => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'mcode-mise-shim-bind-')));
+    try {
+      const shimsDir = path.join(root, '.local', 'share', 'mise', 'shims');
+      const shimNode = path.join(shimsDir, process.platform === 'win32' ? 'node.exe' : 'node');
+      const shimNpm = path.join(shimsDir, process.platform === 'win32' ? 'npm.cmd' : 'npm');
+      mkdirSync(shimsDir, { recursive: true });
+      writeFileSync(shimNode, 'native-mise-shim', { mode: 0o755 });
+      writeFileSync(shimNpm, 'native-mise-shim', { mode: 0o755 });
+
+      const activeNpmCli = [
+        path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+        path.join(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+        path.join(path.dirname(process.execPath), '..', 'lib64', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+      ].find((candidate) => existsSync(candidate));
+      if (!activeNpmCli) return;
+
+      const bound = bindMcodeNpmCommandToRuntime(
+        { executable: shimNpm, args: ['view', '@minimax-ai/code@latest'], display: 'mise npm' },
+        shimNode,
+      );
+      expect(bound.executable).toBe(shimNode);
+      expect(bound.args[0]).toBe(activeNpmCli);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('re-resolves missing mise nodeExecutable and npmExecutable on self-update', async () => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'mcode-self-update-mise-')));
+    try {
+      const prefix = path.join(root, 'prefix');
+      const miseData = path.join(root, '.local', 'share', 'mise');
+      const prunedBin = path.join(miseData, 'installs', 'node', '26.13.1', 'bin');
+      const packageRoot = path.join(
+        prefix,
+        'releases',
+        '1.2.3',
+        ...(process.platform === 'win32' ? [] : ['lib']),
+        'node_modules',
+        '@minimax-ai',
+        'code',
+      );
+      mkdirSync(packageRoot, { recursive: true });
+      const entryFile = path.join(packageRoot, 'cli.js');
+      writeFileSync(entryFile, '');
+      writeFileSync(
+        path.join(packageRoot, 'package.json'),
+        JSON.stringify({ name: '@minimax-ai/code', version: '1.2.3' }),
+      );
+      writeFileSync(path.join(prefix, 'current'), '1.2.3\n');
+      writeFileSync(
+        path.join(prefix, 'install.json'),
+        JSON.stringify({
+          schemaVersion: 2,
+          product: 'minimax-code',
+          updateOwner: 'npm-prefix',
+          packageManager: 'npm',
+          packageName: '@minimax-ai/code',
+          registry: 'https://registry.npmjs.org/',
+          distTag: 'latest',
+          npmExecutable: path.join(prunedBin, process.platform === 'win32' ? 'npm.cmd' : 'npm'),
+          nodeExecutable: path.join(prunedBin, process.platform === 'win32' ? 'node.exe' : 'node'),
+          prefix,
+          layoutVersion: 2,
+          releasesDirectory: 'releases',
+          currentFile: 'current',
+        }),
+      );
+
+      // Without shims, pruned paths clear stale nodeExecutable and re-resolve npm from running Node.
+      const resolved = resolveMcodeNpmPrefixInstall(entryFile, process.platform);
+      expect(resolved).toBeDefined();
+      expect(resolved?.nodeExecutable).toBeUndefined();
+      expect(resolved?.executable).toBe(
+        path.join(path.dirname(process.execPath), process.platform === 'win32' ? 'npm.cmd' : 'npm'),
+      );
+
+      const activateVersionedPrefix = vi.fn(() => path.join(prefix, 'releases', '1.2.4'));
+      const application = new McodeUpdateApplication(
+        {
+          currentVersion: '1.2.3',
+          entryFile,
+          environment: {},
+        },
+        {
+          detectInstallSource: async () => 'npm-prefix',
+          resolveLatestPackageVersion: async () => '1.2.4',
+          runPackageManager: vi.fn(async () => undefined),
+          createVersionedPrefixStaging: () => path.join(prefix, 'releases', '.staging-1.2.4'),
+          prepareVersionedPrefixStaging: vi.fn(),
+          readPrefixPackageMetadata: (p, pkg) => ({
+            packageRoot: path.join(p, 'node_modules', pkg),
+            version: '1.2.4',
+            binEntry: 'cli.js',
+            mcodeToolsBinEntry: 'tools.js',
+          }),
+          validatePrefixPackage: vi.fn(async () => undefined),
+          activateVersionedPrefix,
+          acquirePrefixUpdateLock: () => vi.fn(),
+        },
+      );
+
+      const plan = await application.inspect();
+      await expect(application.apply(plan)).resolves.toMatchObject({ applied: true });
+      expect(activateVersionedPrefix).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runtimeExecutable: stableProcessNodeExecutable(),
+          npmExecutable: resolved?.executable,
+        }),
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

@@ -223,10 +223,30 @@ fs.writeFileSync(path.join(root, 'node_modules/better-sqlite3/index.js'), 'modul
     expect(spawnSync(releaseLauncher, ['--version']).stdout.toString()).toBe('1.2.4\n');
 
     rmSync(pinnedNode);
-    const missing = spawnSync(releaseLauncher, ['--version']);
+    const fallbackBin = path.join(root, 'fallback-bin');
+    mkdirSync(fallbackBin, { recursive: true });
+    const fallbackNode = path.join(fallbackBin, 'node');
+    placeNodeBinaryAt(fallbackNode);
+    const viaPath = spawnSync(releaseLauncher, ['--version'], {
+      env: { ...process.env, PATH: `${fallbackBin}${path.delimiter}${process.env.PATH ?? ''}` },
+    });
+    expect(viaPath.status).toBe(0);
+    expect(viaPath.stdout.toString()).toBe('1.2.4\n');
+
+    const emptyBin = path.join(root, 'empty-bin');
+    mkdirSync(emptyBin, { recursive: true });
+    const missing = spawnSync(releaseLauncher, ['--version'], {
+      env: { ...process.env, PATH: emptyBin },
+    });
     expect(missing.status).toBe(127);
     expect(missing.stderr.toString()).toMatch(/Node runtime is missing/u);
     expect(missing.stderr.toString()).toMatch(/re-run the MCode installer/u);
+
+    const override = spawnSync(releaseLauncher, ['--version'], {
+      env: { ...process.env, PATH: emptyBin, MCODE_NODE: fallbackNode },
+    });
+    expect(override.status).toBe(0);
+    expect(override.stdout.toString()).toBe('1.2.4\n');
   });
 
   it('heals receipts pinned to a Homebrew Cellar keg via the stable opt path', async () => {
@@ -366,6 +386,33 @@ fs.writeFileSync(path.join(root, 'node_modules/better-sqlite3/index.js'), 'modul
     expect(resolveMcodeNpmPrefixInstall(versionedEntry)?.nodeExecutable).toBe(
       path.join(optLink, 'bin', 'node'),
     );
+  });
+
+  it('heals mise-pinned receipts to shims and refreshes stale node/npm on self-update', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'mcode-update-mise-'));
+    roots.push(root);
+    const miseData = path.join(realpathSync(root), '.local', 'share', 'mise');
+    const staleVersionBin = path.join(miseData, 'installs', 'node', '26.13.1', 'bin');
+    const currentVersionBin = path.join(miseData, 'installs', 'node', '26.14.0', 'bin');
+    const shimsDir = path.join(miseData, 'shims');
+    mkdirSync(currentVersionBin, { recursive: true });
+    mkdirSync(shimsDir, { recursive: true });
+    const shimNode = path.join(shimsDir, 'node');
+    const shimNpm = path.join(shimsDir, 'npm');
+    writeFileSync(shimNode, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`, {
+      mode: 0o755,
+    });
+    // Native mise shims do not start with `#!` and delegate to the active Node's npm-cli.js.
+    writeFileSync(shimNpm, 'native-mise-shim', { mode: 0o755 });
+
+    const result = await runNpmPrefixUpdate(root, path.join(staleVersionBin, 'node'), {
+      npmExecutable: path.join(staleVersionBin, 'npm'),
+    });
+    expect(result.outcome).toMatchObject({ applied: true });
+    expect(result.receiptNode).toBe(shimNode);
+    expect(result.receiptNpm).toBe(shimNpm);
+    expect(result.launcher).toContain(`node='${shimNode}'`);
+    expect(result.launcher).not.toContain('26.13.1');
   });
 });
 

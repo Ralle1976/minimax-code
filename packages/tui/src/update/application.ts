@@ -2,6 +2,7 @@
 import {
   buildMcodePackageManagerCommand,
   bindMcodeNpmCommandToRuntime,
+  canonicalReceiptNodeExecutable,
   createMcodeNpmRuntimeEnvironment,
   detectMcodeInstallSource,
   resolveMcodeNpmDistribution,
@@ -143,12 +144,15 @@ export class McodeUpdateApplication {
     this.forceReinstallWhenCurrent = options.forceReinstallWhenCurrent === true;
     this.prefixInstall =
       options.prefixInstall ?? resolveMcodeNpmPrefixInstall(this.entryFile, platform);
-    // Keep updates on the Node executable recorded in the install receipt.
-    // process.execPath resolves Homebrew symlinks into a versioned Cellar keg
-    // that `brew upgrade` removes, so the fallback maps it to the opt path.
+    // Keep updates on the Node executable recorded in the install receipt when usable
+    // (normalized across Homebrew Cellar / mise installs), falling back to the running
+    // Node if the recorded runtime was pruned.
+    const receiptNodeExecutable = this.prefixInstall?.nodeExecutable
+      ? canonicalReceiptNodeExecutable(this.prefixInstall.nodeExecutable)
+      : undefined;
     this.runtimeExecutable =
       options.runtimeExecutable ??
-      this.prefixInstall?.nodeExecutable ??
+      receiptNodeExecutable ??
       stableProcessNodeExecutable();
     const packageManagerEnvironment = this.prefixInstall
       ? createMcodeNpmRuntimeEnvironment(environment, this.runtimeExecutable, platform)

@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { stableHomebrewNodeToolchainPath } from './homebrew-node-path.js';
+import { stableNodeToolchainPath } from './homebrew-node-path.js';
 import type { McodeNpmDistTag, McodeNpmPackageName } from './install-source.js';
 import {
   readMcodePrefixPackageMetadata,
@@ -193,15 +193,15 @@ function releaseActivation(
   });
 }
 
-// Launchers and the receipt outlive this process; never persist a Homebrew
-// Cellar keg path that `brew upgrade` would delete.
+// Launchers and the receipt outlive this process; never persist a versioned
+// Homebrew Cellar keg or mise install path that an upgrade would delete.
 function withStableToolchain(
   activation: McodeVersionedPrefixActivation,
 ): McodeVersionedPrefixActivation {
   return {
     ...activation,
-    runtimeExecutable: stableHomebrewNodeToolchainPath(activation.runtimeExecutable),
-    npmExecutable: stableHomebrewNodeToolchainPath(activation.npmExecutable),
+    runtimeExecutable: stableNodeToolchainPath(activation.runtimeExecutable),
+    npmExecutable: stableNodeToolchainPath(activation.npmExecutable),
   };
 }
 
@@ -287,20 +287,85 @@ function versionedReleaseLauncherContents(
     }
 
     if (platform === 'win32') {
+      const escapedNode = escapeBatch(runtimeExecutable);
+      const escapedEntry = escapeBatch(relativeEntry);
       launchers.set(
         platformPath.join(releasePrefix, `${command.releaseLauncher}.cmd`),
-        `@ECHO off\r\n"${escapeBatch(runtimeExecutable)}" "%~dp0${escapeBatch(relativeEntry)}" %*\r\nEXIT /B %ERRORLEVEL%\r\n`,
+        [
+          '@ECHO off',
+          'SETLOCAL',
+          'IF DEFINED MCODE_NODE (',
+          '  SET "MCODE_NODE_BIN=%MCODE_NODE%"',
+          '  GOTO :mcode_run',
+          ')',
+          `SET "MCODE_NODE_BIN=${escapedNode}"`,
+          'IF EXIST "%MCODE_NODE_BIN%" GOTO :mcode_run',
+          'FOR %%I IN (node.exe node.cmd) DO IF NOT "%%~$PATH:I"=="" (',
+          '  SET "MCODE_NODE_BIN=%%~$PATH:I"',
+          '  GOTO :mcode_run',
+          ')',
+          ':mcode_run',
+          'IF NOT EXIST "%MCODE_NODE_BIN%" (',
+          '  ECHO MCode: Node runtime is missing: %MCODE_NODE_BIN%>&2',
+          '  ECHO MCode: a system or version-manager upgrade ^(such as mise up^) may have removed it.>&2',
+          '  ECHO MCode: re-run the MCode installer to repair this installation.>&2',
+          '  EXIT /B 127',
+          ')',
+          `CALL "%MCODE_NODE_BIN%" "%~dp0${escapedEntry}" %*`,
+          'EXIT /B %ERRORLEVEL%',
+          '',
+        ].join('\r\n'),
       );
       launchers.set(
         platformPath.join(releasePrefix, `${command.releaseLauncher}.ps1`),
-        `#!/usr/bin/env pwsh\r\n& '${escapePowerShell(runtimeExecutable)}' (Join-Path $PSScriptRoot '${escapePowerShell(relativeEntry)}') @args\r\nexit $LASTEXITCODE\r\n`,
+        [
+          '#!/usr/bin/env pwsh',
+          `$pinned = '${escapePowerShell(runtimeExecutable)}'`,
+          'if ($env:MCODE_NODE) {',
+          '  $node = $env:MCODE_NODE',
+          '} else {',
+          '  $node = $pinned',
+          '  if (-not (Test-Path -LiteralPath $node -PathType Leaf)) {',
+          '    $cmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1',
+          '    if ($cmd) { $node = $cmd.Source }',
+          '  }',
+          '}',
+          'if (-not (Test-Path -LiteralPath $node -PathType Leaf)) {',
+          '  [Console]::Error.WriteLine("MCode: Node runtime is missing: $node")',
+          "  [Console]::Error.WriteLine('MCode: a system or version-manager upgrade (such as mise up) may have removed it.')",
+          "  [Console]::Error.WriteLine('MCode: re-run the MCode installer to repair this installation.')",
+          '  exit 127',
+          '}',
+          `& $node (Join-Path $PSScriptRoot '${escapePowerShell(relativeEntry)}') @args`,
+          'exit $LASTEXITCODE',
+          '',
+        ].join('\r\n'),
       );
       continue;
     }
 
     launchers.set(
       platformPath.join(releasePrefix, command.releaseLauncher),
-      `#!/bin/sh\nset -eu\nroot=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)\nnode=${quoteShell(runtimeExecutable)}\nif [ ! -x "$node" ]; then\n  printf "%s\\n" "MCode: Node runtime is missing: $node" "MCode: a system upgrade such as brew upgrade may have removed it." "MCode: re-run the MCode installer to repair this installation." >&2\n  exit 127\nfi\nexec "$node" "$root/${escapeDoubleQuoted(relativeEntry)}" "$@"\n`,
+      [
+        '#!/bin/sh',
+        'set -eu',
+        'root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)',
+        `node=${quoteShell(runtimeExecutable)}`,
+        ['if [ -n "$', '{MCODE_NODE:-}" ]; then'].join(''),
+        '  node=$MCODE_NODE',
+        'elif [ ! -f "$node" ] || [ ! -x "$node" ]; then',
+        '  fallback_node=$(command -v node 2>/dev/null || true)',
+        '  if [ -n "$fallback_node" ] && [ -f "$fallback_node" ] && [ -x "$fallback_node" ]; then',
+        '    node=$fallback_node',
+        '  fi',
+        'fi',
+        'if [ ! -f "$node" ] || [ ! -x "$node" ]; then',
+        '  printf "%s\\n" "MCode: Node runtime is missing: $node" "MCode: a system or version-manager upgrade (such as brew upgrade or mise up) may have removed it." "MCode: re-run the MCode installer to repair this installation." >&2',
+        '  exit 127',
+        'fi',
+        `exec "$node" "$root/${escapeDoubleQuoted(relativeEntry)}" "$@"`,
+        '',
+      ].join('\n'),
     );
   }
   return launchers;
