@@ -4737,6 +4737,7 @@
     "packages/tui/test/unit/tui-image-preview.test.ts",
     "packages/tui/test/unit/tui-ime-cursor.test.ts",
     "packages/tui/test/unit/tui-keybindings.test.ts",
+    "packages/tui/test/unit/tui-markdown-cjk-url.test.ts",
     "packages/tui/test/unit/tui-mcp-manager.test.ts",
     "packages/tui/test/unit/tui-model-picker.test.ts",
     "packages/tui/test/unit/tui-plugin-manager.test.ts",

@@ -58,17 +58,18 @@
     },
     {
       "path": "components/markdown.ts",
-      "currentSha256": "1d32aa3553e99178db5a96130f9a18c1add235d5d70100a8cd2d47c4189ddd1b",
+      "currentSha256": "03aa6f6f95f75b10ef142b59dd414b9e5f6e3ecf50062b9c23e7b32416e04d6a",
       "changeIds": [
         "L005",
         "L007",
         "L013",
         "L029",
         "L026",
-        "L045"
+        "L045",
+        "L051"
       ],
-      "reason": "Keep strict TypeScript fixes and product Markdown hooks, plus Pi's post-baseline wrapped-table style restoration. 链接标签使用独立样式上下文，防止外层正文或标题颜色覆盖链接颜色。 稳定 Markdown 块缓存",
-      "behaviorImpact": "MCode keeps its compact code presentation without reimplementing Pi Markdown or leaking wrapped link styles into table borders and adjacent cells. 链接保留嵌套强调与行内代码，并在结束后恢复外层样式。 保留两个尾部块并对引用回退全文。"
+      "reason": "Keep strict TypeScript fixes and product Markdown hooks, plus Pi's post-baseline wrapped-table style restoration. 链接标签使用独立样式上下文，防止外层正文或标题颜色覆盖链接颜色。 稳定 Markdown 块缓存。 裸 URL 在非 ASCII 标点处结束，避免 CJK 标点把多个 URL 合并成一个链接。",
+      "behaviorImpact": "MCode keeps its compact code presentation without reimplementing Pi Markdown or leaking wrapped link styles into table borders and adjacent cells. 链接保留嵌套强调与行内代码，并在结束后恢复外层样式。 保留两个尾部块并对引用回退全文。 以 、， 。；：！？（）【】「」『』《》 分隔的裸 URL 各自成为独立链接，分隔符保持为普通文本；ASCII URL 字符、百分号编码、平衡括号和未编码的非 ASCII 字母不变。"
     },
     {
       "path": "components/scroll-view.ts",
