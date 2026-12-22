@@ -11,6 +11,7 @@ import {
 import type { AgentExtension } from '@mavis/agent-runtime';
 import { TOOL_RESULT_COMPACTION_DEFAULTS } from '@mavis/config';
 
+import { readPtcTurnChildToolNames } from '../../agent-host/execution/ptc/catalog.js';
 import type { AgentExecutionSnapshot } from '../../agent-host/contracts.js';
 import type { HarnessActiveRuns, HarnessDependencies, HarnessObservability } from '../contracts.js';
 
@@ -89,6 +90,9 @@ function createToolOutputBudget<TAgent extends AgentExecutionSnapshot>(
     maxInlineBytes: DEFAULT_MAX_INLINE_BYTES,
     getMaxInlineBytes: () => dependencies.compaction.toolResults()?.maxInlineBytes,
     fallbackPreviewBytes: FALLBACK_PREVIEW_BYTES,
+    // A PTC Turn hides `read` inside run_code; an artifact is only safe when
+    // this Turn can still open it.
+    readChildToolNames: (ctx) => readPtcTurnChildToolNames(ctx.sessionId),
     writeArtifact: async (input) => {
       const scope = runs.scope(input);
       if (!scope) throw new Error(`No active run owns Turn ${input.turnId}.`);

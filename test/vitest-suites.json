@@ -318,7 +318,9 @@
       "packages/tui/test/unit/runtime-ptc-default.test.ts",
       "packages/tui/test/unit/tui-bunny-library.test.ts",
       "packages/tui/test/unit/tui-bunny-space.test.ts",
-      "packages/tui/test/unit/tui/controller/product/bunny-context-reset.test.ts"
+      "packages/tui/test/unit/tui/controller/product/bunny-context-reset.test.ts",
+      "packages/agent-extension/test/unit/tool-output-budget.test.ts",
+      "packages/harness/src/agent-host/execution/ptc/catalog.test.ts"
     ],
     "status-contract": [
       "packages/tui/test/unit/tui-build-mode-contract.test.ts"

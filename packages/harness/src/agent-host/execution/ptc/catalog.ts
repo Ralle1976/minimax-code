@@ -158,3 +158,27 @@ export function registerPtcTurnChildTodoWrite(
 export function hasPtcTurnChildTodoWrite(sessionId: string): boolean {
   return childTodoWriteBySession.get(sessionId) === true;
 }
+
+/**
+ * The run_code children of this Session's current Turn, for a fixed hook that
+ * never sees this Turn's tool objects: the tool-output budget externalizes an
+ * artifact only when this Turn can still open it. Registered and overwritten
+ * like the TodoWrite fact above, so a Turn without PTC never inherits an
+ * earlier one's children.
+ */
+const childToolNamesBySession = new Map<string, readonly string[]>();
+
+export function registerPtcTurnChildToolNames(
+  sessionId: string,
+  tools: readonly RuntimeTool[] | undefined,
+): void {
+  childToolNamesBySession.set(
+    sessionId,
+    readPtcChildTools(tools)?.map((tool) => tool.def.name) ?? [],
+  );
+}
+
+/** Empty for any Session that has not registered a Turn yet. */
+export function readPtcTurnChildToolNames(sessionId: string): readonly string[] {
+  return childToolNamesBySession.get(sessionId) ?? [];
+}

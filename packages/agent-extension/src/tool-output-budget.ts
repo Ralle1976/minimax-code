@@ -31,6 +31,13 @@ export interface ToolOutputBudgetExtensionOptions {
   readonly fallbackPreviewBytes?: number;
   readonly perToolMaxInlineBytes?: Readonly<Record<string, number>>;
   readonly sensitiveTools?: readonly string[];
+  /**
+   * Names of the tools this Turn reaches only inside a PTC `run_code` program.
+   * Such a Turn's visible catalog lists run_code instead of its children, so a
+   * host that runs PTC turns reports them here; absent means the visible
+   * catalog is the whole Turn.
+   */
+  readonly readChildToolNames?: (ctx: TurnAssemblyCtx) => readonly string[] | undefined;
   readonly writeArtifact: (
     input: ToolOutputArtifactInput,
   ) => ToolOutputArtifact | Promise<ToolOutputArtifact>;
@@ -59,7 +66,7 @@ export function toolOutputBudgetExtension(
   const sensitiveTools = new Set(options.sensitiveTools ?? []);
 
   const afterToolCall: AfterToolCallHandler = async (toolContext, _signal, turnCtx) => {
-    if (!canRecoverArtifact(toolContext)) return undefined;
+    if (!canRecoverArtifact(toolContext, turnCtx, options.readChildToolNames)) return undefined;
 
     const textBlocks = toolContext.result.content.filter(
       (block): block is Extract<(typeof toolContext.result.content)[number], { type: 'text' }> =>
@@ -169,11 +176,18 @@ type AfterToolCallContext = Parameters<AfterToolCallHandler>[0];
  * structured data would be dropped as a rewritten result). Pi sets
  * parentToolCallId only on PTC child calls (pi-agent-core AfterToolCallContext);
  * run_code's own outer result is still eligible. A reference is also only safe
- * when this turn has `read` to open the artifact.
+ * when this turn can open the artifact with `read`: at the top level, or — on a
+ * PTC turn, whose visible catalog lists run_code instead of its children —
+ * among the children the host reports through readChildToolNames.
  */
-function canRecoverArtifact(toolContext: AfterToolCallContext): boolean {
+function canRecoverArtifact(
+  toolContext: AfterToolCallContext,
+  turnCtx: TurnAssemblyCtx,
+  readChildToolNames?: ToolOutputBudgetExtensionOptions['readChildToolNames'],
+): boolean {
   if (toolContext.parentToolCallId) return false;
-  return toolContext.context.tools?.some((tool) => tool.name === 'read') ?? false;
+  if (toolContext.context.tools?.some((tool) => tool.name === 'read')) return true;
+  return readChildToolNames?.(turnCtx)?.includes('read') ?? false;
 }
 
 function buildArtifactInput(
@@ -418,7 +432,7 @@ export function webSearchContentBudgetExtension(
 
   const afterToolCall: AfterToolCallHandler = async (toolContext, _signal, turnCtx) => {
     if (toolContext.toolCall.name !== WEB_SEARCH_TOOL_NAME || toolContext.isError) return undefined;
-    if (!canRecoverArtifact(toolContext)) return undefined;
+    if (!canRecoverArtifact(toolContext, turnCtx)) return undefined;
 
     const content = toolContext.result.content;
     const found = findSearchPayload(content);
