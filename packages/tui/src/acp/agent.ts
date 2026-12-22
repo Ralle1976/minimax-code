@@ -500,8 +500,29 @@ export function createTuiAcpAgent(options: CreateTuiAcpAgentOptions): acp.AgentA
         'A prompt is already active for this session.',
       );
     }
+    const mcpServers = mapClientMcpServers(params.mcpServers ?? []);
+    if (existing?.pending && !existing.pending.written) {
+      // A reservation this process never wrote has no history to load and no Runtime overlay to
+      // replace, so re-attaching it must not write an empty untitled Session into every Session
+      // list. The first real use (a prompt, a fork, an extension write) materializes it; the MCP
+      // servers this load names are buffered until then.
+      assertMatchingCwd(existing.session, params.cwd);
+      const reserved: AcpSession = {
+        session: existing.session,
+        pending: existing.pending,
+        mcpServers,
+        coordinator: new TuiRunCoordinator(runtime),
+        attachmentController: new AbortController(),
+      };
+      onAttachmentPrepared?.(reserved);
+      assertLifecycleActive(signal);
+      existing.attachmentController.abort(new Error('ACP Session attachment replaced.'));
+      retireAttachmentPlans(params.sessionId, existing, client);
+      sessions.set(params.sessionId, reserved);
+      return reserved;
+    }
     if (existing?.pending) {
-      // Loading the ID this process reserved writes the Session it names first.
+      // An earlier attempt wrote the Session and could not remove it: finish that one.
       await materializeSession(existing);
       assertLifecycleActive(signal);
     }
@@ -510,7 +531,6 @@ export function createTuiAcpAgent(options: CreateTuiAcpAgentOptions): acp.AgentA
     assertAcpSessionUsable(session);
     assertMatchingCwd(session, params.cwd);
     await hydrateRuntimeAncestry(runtime, runtimeParentSessionIds, session.sessionId, signal);
-    const mcpServers = mapClientMcpServers(params.mcpServers ?? []);
     try {
       await runSessionMcpMutation(params.sessionId, async (mcpSignal) => {
         try {
@@ -1035,6 +1055,8 @@ export function createTuiAcpAgent(options: CreateTuiAcpAgentOptions): acp.AgentA
         );
         if (!detached && !(cleanupStartedOverlay && overlayMutationStarted)) return;
         cleanupQueued = true;
+        // A reservation has no Runtime overlay to clear.
+        if (attachment?.pending) return;
         void runSessionMcpMutation(context.params.sessionId, async () => {
           await runtime.clearSessionMcpServers(runtimeSessionId);
         }).catch(() => undefined);
@@ -1062,18 +1084,23 @@ export function createTuiAcpAgent(options: CreateTuiAcpAgentOptions): acp.AgentA
             );
             runtimeSessionId = active.session.sessionId;
             const attachment = active;
-            const messages = await loadCompleteHistory(
-              runtime,
-              attachment.session.sessionId,
-              requestSignal,
-            );
-            assertLifecycleActive(requestSignal);
-            await replayHistory(context.client, context.params.sessionId, messages, () =>
-              isCurrentAttachment(sessions, context.params.sessionId, attachment, requestSignal),
-            );
-            assertLifecycleActive(requestSignal);
+            // A reservation this process never wrote has no history to replay.
+            if (!attachment.pending) {
+              const messages = await loadCompleteHistory(
+                runtime,
+                attachment.session.sessionId,
+                requestSignal,
+              );
+              assertLifecycleActive(requestSignal);
+              await replayHistory(context.client, context.params.sessionId, messages, () =>
+                isCurrentAttachment(sessions, context.params.sessionId, attachment, requestSignal),
+              );
+              assertLifecycleActive(requestSignal);
+            }
             advertiseAvailableCommands(context.client, context.params.sessionId);
-            const control = await getTuiAcpSessionControlState(runtime, attachment.session);
+            const control = await getTuiAcpSessionControlState(runtime, attachment.session, {
+              persisted: !attachment.pending,
+            });
             assertLifecycleActive(requestSignal);
             return control;
           },
@@ -1109,6 +1136,8 @@ export function createTuiAcpAgent(options: CreateTuiAcpAgentOptions): acp.AgentA
         );
         if (!detached && !(cleanupStartedOverlay && overlayMutationStarted)) return;
         cleanupQueued = true;
+        // A reservation has no Runtime overlay to clear.
+        if (attachment?.pending) return;
         void runSessionMcpMutation(context.params.sessionId, async () => {
           await runtime.clearSessionMcpServers(runtimeSessionId);
         }).catch(() => undefined);
@@ -1136,7 +1165,9 @@ export function createTuiAcpAgent(options: CreateTuiAcpAgentOptions): acp.AgentA
             );
             runtimeSessionId = active.session.sessionId;
             advertiseAvailableCommands(context.client, context.params.sessionId);
-            const control = await getTuiAcpSessionControlState(runtime, active.session);
+            const control = await getTuiAcpSessionControlState(runtime, active.session, {
+              persisted: !active.pending,
+            });
             assertLifecycleActive(requestSignal);
             return control;
           },

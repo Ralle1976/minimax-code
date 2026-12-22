@@ -2524,6 +2524,7 @@
     "packages/local-runtime-v2/src/service/session-system/sessions/repo/drizzle/model-update.ts",
     "packages/local-runtime-v2/src/service/session-system/sessions/repo/drizzle/normalization.ts",
     "packages/local-runtime-v2/src/service/session-system/sessions/repo/drizzle/project-relist.ts",
+    "packages/local-runtime-v2/src/service/session-system/sessions/repo/drizzle/project-session-listing.test.ts",
     "packages/local-runtime-v2/src/service/session-system/sessions/repo/drizzle/record-create.ts",
     "packages/local-runtime-v2/src/service/session-system/sessions/repo/drizzle/workspace-rebind.ts",
     "packages/local-runtime-v2/src/service/session-system/sessions/repo/filters.ts",

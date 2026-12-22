@@ -1012,6 +1012,128 @@ describe('MiniMax Code ACP agent', () => {
       expect(createSession).toHaveBeenCalledWith({ workspaceDir: '/workspace', sessionId: 'session-1' });
     });
 
+    it('keeps a reserved Session unwritten when the client loads it', async () => {
+      const { runtime, createSession, getSession, clearSessionMcpServers } = createRuntime();
+      const agent = createTuiAcpAgent({ runtime, version: '1.2.3' });
+      const client = acp.client({ name: 'ide' });
+
+      await client.connectWith(agent, async (connection) => {
+        await connection.request(acp.methods.agent.initialize, {
+          protocolVersion: acp.PROTOCOL_VERSION,
+          clientCapabilities: {},
+        });
+        const { sessionId } = await connection.request(acp.methods.agent.session.new, {
+          cwd: '/workspace',
+          mcpServers: [],
+        });
+        await expect(
+          connection.request(acp.methods.agent.session.load, {
+            sessionId,
+            cwd: '/workspace',
+            mcpServers: [],
+          }),
+        ).resolves.toMatchObject({ modes: { currentModeId: 'default' } });
+      });
+
+      expect(createSession).not.toHaveBeenCalled();
+      expect(getSession).not.toHaveBeenCalled();
+      expect(clearSessionMcpServers).not.toHaveBeenCalled();
+    });
+
+    it('keeps a reserved Session unwritten when the client resumes it', async () => {
+      const { runtime, createSession, getSession, clearSessionMcpServers } = createRuntime();
+      const agent = createTuiAcpAgent({ runtime, version: '1.2.3' });
+      const client = acp.client({ name: 'ide' });
+
+      await client.connectWith(agent, async (connection) => {
+        await connection.request(acp.methods.agent.initialize, {
+          protocolVersion: acp.PROTOCOL_VERSION,
+          clientCapabilities: {},
+        });
+        const { sessionId } = await connection.request(acp.methods.agent.session.new, {
+          cwd: '/workspace',
+          mcpServers: [],
+        });
+        await expect(
+          connection.request(acp.methods.agent.session.resume, {
+            sessionId,
+            cwd: '/workspace',
+            mcpServers: [],
+          }),
+        ).resolves.toMatchObject({ modes: { currentModeId: 'default' } });
+      });
+
+      expect(createSession).not.toHaveBeenCalled();
+      expect(getSession).not.toHaveBeenCalled();
+      expect(clearSessionMcpServers).not.toHaveBeenCalled();
+    });
+
+    it('rejects a load of a reserved Session from another cwd without writing it', async () => {
+      const { runtime, createSession } = createRuntime();
+      const agent = createTuiAcpAgent({ runtime, version: '1.2.3' });
+      const client = acp.client({ name: 'ide' });
+
+      await client.connectWith(agent, async (connection) => {
+        await connection.request(acp.methods.agent.initialize, {
+          protocolVersion: acp.PROTOCOL_VERSION,
+          clientCapabilities: {},
+        });
+        const { sessionId } = await connection.request(acp.methods.agent.session.new, {
+          cwd: '/workspace',
+          mcpServers: [],
+        });
+        await expect(
+          connection.request(acp.methods.agent.session.load, {
+            sessionId,
+            cwd: '/elsewhere',
+            mcpServers: [],
+          }),
+        ).rejects.toThrow();
+      });
+
+      expect(createSession).not.toHaveBeenCalled();
+    });
+
+    it('writes a reserved Session on its first prompt after a load, with that load MCP servers', async () => {
+      const { runtime, createSession, configureSessionMcpServers, sendMessage } = createRuntime([
+        { type: 'session-status', status: 'finished' },
+      ]);
+      const agent = createTuiAcpAgent({ runtime, version: '1.2.3', createTurnId: () => 'turn-1' });
+      const client = acp.client({ name: 'ide' });
+
+      await client.connectWith(agent, async (connection) => {
+        await connection.request(acp.methods.agent.initialize, {
+          protocolVersion: acp.PROTOCOL_VERSION,
+          clientCapabilities: {},
+        });
+        const { sessionId } = await connection.request(acp.methods.agent.session.new, {
+          cwd: '/workspace',
+          mcpServers: [],
+        });
+        await connection.request(acp.methods.agent.session.load, {
+          sessionId,
+          cwd: '/workspace',
+          mcpServers: [{ name: 'docs', command: 'docs-mcp', args: [], env: [] }],
+        });
+        expect(createSession).not.toHaveBeenCalled();
+
+        await connection.request(acp.methods.agent.session.prompt, {
+          sessionId,
+          prompt: [{ type: 'text', text: 'Hello' }],
+        });
+      });
+
+      expect(createSession).toHaveBeenCalledOnce();
+      expect(createSession).toHaveBeenCalledWith({ workspaceDir: '/workspace', sessionId: 'session-1' });
+      expect(configureSessionMcpServers).toHaveBeenCalledWith('session-1', [
+        { type: 'stdio', name: 'docs', command: 'docs-mcp', args: [] },
+      ]);
+      expect(sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'session-1', turnId: 'turn-1', content: 'Hello' }),
+        expect.any(AbortSignal),
+      );
+    });
+
     it('rolls back a Session whose MCP setup failed so the next prompt can create it again', async () => {
       const { runtime, createSession, configureSessionMcpServers, deleteSession, sendMessage } =
         createRuntime([{ type: 'session-status', status: 'finished' }]);
@@ -5726,7 +5848,7 @@ describe('MiniMax Code ACP agent', () => {
         protocolVersion: acp.PROTOCOL_VERSION,
         clientCapabilities: {},
       });
-      const session = await connection.request(acp.methods.agent.session.new, {
+      const session = await newRuntimeSession(connection, {
         cwd: '/workspace',
         mcpServers: [],
       });
@@ -5771,7 +5893,7 @@ describe('MiniMax Code ACP agent', () => {
         protocolVersion: acp.PROTOCOL_VERSION,
         clientCapabilities: {},
       });
-      const session = await connection.request(acp.methods.agent.session.new, {
+      const session = await newRuntimeSession(connection, {
         cwd: '/workspace',
         mcpServers: [],
       });
@@ -9171,7 +9293,7 @@ describe('MiniMax Code ACP agent', () => {
         protocolVersion: acp.PROTOCOL_VERSION,
         clientCapabilities: {},
       });
-      const session = await connection.request(acp.methods.agent.session.new, {
+      const session = await newRuntimeSession(connection, {
         cwd: '/workspace',
         mcpServers: [],
       });
@@ -10049,7 +10171,7 @@ describe('MiniMax Code ACP agent', () => {
         protocolVersion: acp.PROTOCOL_VERSION,
         clientCapabilities: {},
       });
-      const session = await connection.request(acp.methods.agent.session.new, {
+      const session = await newRuntimeSession(connection, {
         cwd: '/workspace',
         mcpServers: [],
       });
