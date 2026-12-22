@@ -60,6 +60,8 @@
       "packages/agent-modules/mcp/test/name-registry.test.ts",
       "packages/agent-modules/mcp/test/tool-name.test.ts",
       "packages/agent-modules/runaway-guard/test/guard.test.ts",
+      "packages/agent-modules/runaway-guard/test/turn-constraint-guard.test.ts",
+      "packages/agent-extension/test/runaway-guard-constraints.test.ts",
       "packages/local-runtime-v2/src/service/model-system/catalog/agent-model-selection.test.ts",
       "packages/local-runtime-v2/src/service/model-system/catalog/catalog.test.ts",
       "packages/local-runtime-v2/src/service/model-system/catalog/list-models.test.ts",
