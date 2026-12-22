@@ -5023,6 +5023,7 @@
     "third_party/pi-mono/packages/ai/test/oauth.ts",
     "third_party/pi-mono/packages/ai/test/openai-codex-cache-affinity-e2e.test.ts",
     "third_party/pi-mono/packages/ai/test/openai-codex-oauth.test.ts",
+    "third_party/pi-mono/packages/ai/test/openai-codex-request-contract.test.ts",
     "third_party/pi-mono/packages/ai/test/openai-codex-stream.test.ts",
     "third_party/pi-mono/packages/ai/test/openai-completions-cache-control-format.test.ts",
     "third_party/pi-mono/packages/ai/test/openai-completions-empty-tools.test.ts",
