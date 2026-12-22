@@ -295,7 +295,12 @@ export class LocalTurnFileChangeCaptureService {
       let undoable = true;
 
       for (const [file, snapshots] of merged) {
-        const change = buildChangeFromSnapshots(file, snapshots.before, snapshots.after);
+        const change = buildChangeFromSnapshots(
+          file,
+          snapshots.before,
+          snapshots.after,
+          snapshots.interleavedExternalWrite,
+        );
         if (!change.fileChange) continue;
         fileChanges.push(change.fileChange);
         if (change.undo) undo.push(change.undo);
@@ -396,6 +401,7 @@ export async function applyLocalTurnDiffSnapshotMutation(
   const sourceKey = action === 'revert' ? 'after' : 'before';
   const targetKey = action === 'revert' ? 'before' : 'after';
   for (const undo of record.undo) {
+    if (undo.interleavedExternalWrite) return { success: false, reason: 'conflict' };
     const current = await snapshotCapturedFile(record.workspaceDir, undo.file);
     if (snapshotHash(current) !== snapshotHash(undo[sourceKey])) {
       return { success: false, reason: 'conflict' };
@@ -781,10 +787,16 @@ function buildChangeFromSnapshots(
   file: string,
   before: LocalTurnDiffSnapshotEntry,
   after: LocalTurnDiffSnapshotEntry,
+  interleavedExternalWrite: boolean,
 ): { fileChange?: LocalFileDiff; undo?: LocalTurnDiffUndoEntry; undoable: boolean } {
   if (snapshotHash(before) === snapshotHash(after)) return { undoable: true };
 
-  const undo: LocalTurnDiffUndoEntry = { file, before, after };
+  const undo: LocalTurnDiffUndoEntry = {
+    file,
+    before,
+    after,
+    ...(interleavedExternalWrite ? { interleavedExternalWrite: true } : {}),
+  };
   const status = changeStatus(before, after);
   if (
     before.exists &&
@@ -941,14 +953,16 @@ function changeStatus(
   return 'modified';
 }
 
-function mergeToolCaptures(
-  captures: LocalTurnDiffToolCapture[],
-): Map<string, { before: LocalTurnDiffSnapshotEntry; after: LocalTurnDiffSnapshotEntry }> {
-  const merged = new Map<
-    string,
-    { before: LocalTurnDiffSnapshotEntry; after: LocalTurnDiffSnapshotEntry }
-  >();
-  for (const capture of captures) {
+interface MergedToolCapture {
+  before: LocalTurnDiffSnapshotEntry;
+  after: LocalTurnDiffSnapshotEntry;
+  completedAtMs: number | undefined;
+  interleavedExternalWrite: boolean;
+}
+
+function mergeToolCaptures(captures: LocalTurnDiffToolCapture[]): Map<string, MergedToolCapture> {
+  const merged = new Map<string, MergedToolCapture>();
+  for (const capture of [...captures].sort((left, right) => left.sequence - right.sequence)) {
     const beforeByFile = new Map(capture.before.map((entry) => [entry.file, entry]));
     const afterByFile = new Map(capture.after.map((entry) => [entry.file, entry]));
     for (const file of capture.paths) {
@@ -957,13 +971,42 @@ function mergeToolCaptures(
       if (!before || !after) continue;
       const existing = merged.get(file);
       if (existing) {
+        if (
+          !existing.interleavedExternalWrite &&
+          hasInterleavedExternalWrite(existing, capture, before)
+        ) {
+          existing.interleavedExternalWrite = true;
+        }
         existing.after = after;
+        existing.completedAtMs = capture.completedAtMs;
       } else {
-        merged.set(file, { before, after });
+        merged.set(file, {
+          before,
+          after,
+          completedAtMs: capture.completedAtMs,
+          interleavedExternalWrite: false,
+        });
       }
     }
   }
   return new Map([...merged.entries()].sort(([left], [right]) => left.localeCompare(right)));
+}
+
+/**
+ * A capture that starts after the previous one finished must observe that
+ * capture's `after` state. Anything else means a write the turn never tracked
+ * landed in between, and restoring the first `before` would drop it. Captures
+ * that overlap may disagree because the earlier tool was still writing.
+ */
+function hasInterleavedExternalWrite(
+  previous: MergedToolCapture,
+  capture: LocalTurnDiffToolCapture,
+  before: LocalTurnDiffSnapshotEntry,
+): boolean {
+  if (previous.completedAtMs !== undefined && capture.createdAtMs < previous.completedAtMs) {
+    return false;
+  }
+  return snapshotHash(previous.after) !== snapshotHash(before);
 }
 
 function buildFileChangeObservation(

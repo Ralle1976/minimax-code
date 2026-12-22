@@ -4003,6 +4003,8 @@
     "packages/local-runtime/test/unit/thread-goal/host-integration-verifier-charge-rearm.test.ts",
     "packages/local-runtime/test/unit/token-counter-adapter-routing.test.ts",
     "packages/local-runtime/test/unit/trash-script.test.ts",
+    "packages/local-runtime/test/unit/turn-interleaved-external-write.test.ts",
+    "packages/local-runtime/test/unit/turn-interleaved-merge.test.ts",
     "packages/local-runtime/test/unit/turn-reminder-context.test.ts",
     "packages/mcode-tools-host/README.md",
     "packages/mcode-tools-host/package.json",

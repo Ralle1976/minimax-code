@@ -295,7 +295,9 @@ function analyzeEntry(
     return { key: fallbackKey, status: 'skipped', rejectKey: false };
   }
   const key = previewFileKey(record.workspaceDir, file);
-  if (recordPaths.has(file) || rejectedKeys.has(key)) {
+  // An untracked write landed between two captures of this file: restoring the
+  // recorded `before` would drop content the turn never authored.
+  if (recordPaths.has(file) || rejectedKeys.has(key) || entry.interleavedExternalWrite) {
     return { key, status: 'skipped', rejectKey: true };
   }
   recordPaths.add(file);
