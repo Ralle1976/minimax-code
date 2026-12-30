@@ -237,3 +237,12 @@ Remove `L024` when the selected Pi baseline natively matches legacy-terminal `Ct
 - Tradeoff: only covers misreads caused by a blocked event loop. A terminal that genuinely sends the tail later than the timeout keeps the existing behavior; no content-guessing swallow rule is added.
 - Evidence: `tui-stdin-buffer-blocked-loop.test.ts` queues the tail of a report over a real socket while the event loop is blocked and asserts a complete mouse sequence with no lone Escape, both cases failing before the change; it also confirms genuinely late input still yields Escape plus text. Real Warp was not verified.
 - Removal condition: the selected Pi baseline drains queued input before running the sequence timeout, or MCode stops blocking the event loop synchronously while reading input.
+
+## L051: End bare URLs at non-ASCII punctuation
+
+- Product contract: a reply that lists bare URLs separated by CJK punctuation, such as `來源：https://scriptc.dev、https://www.npmjs.com/package/scriptc、https://github.com/vercel-labs/scriptc`, renders one clickable link per URL with the separators left as plain text.
+- Cause: marked's GFM `url` rule ends in `[^\s<]*` and its `_backpedal` trims only ASCII trailing punctuation, so `、` and every following URL are swallowed into a single link token with one broken `href`.
+- Minimal difference: `components/markdown.ts` overrides `Tokenizer.url()` and truncates the source at the first non-ASCII punctuation character (`/(?=[^\x00-\x7F])\p{P}/u`) before delegating to marked. Truncating instead of rewriting the rule keeps marked's trailing-punctuation and balanced-parenthesis trimming, the `www.` and email branches, and `raw` as an exact source prefix for the streaming block cache.
+- Tradeoff: an unencoded non-ASCII punctuation character inside a URL now ends the link, which RFC 3986 forbids unencoded anyway. Unencoded non-ASCII letters (IDN hosts, CJK paths), percent-encoding, query strings, fragments and explicit `[text](url)` links are unchanged.
+- Evidence: `tui-markdown-cjk-url.test.ts` asserts three OSC 8 hyperlinks for the reported string with `、` kept as text, URL termination at `、`， 。；：！？（）【】「」《》`, and unchanged hrefs for query strings, percent-encoding, balanced parentheses, unencoded non-ASCII letters, trailing ASCII punctuation and explicit Markdown links; the boundary cases fail without the override.
+- Removal condition: the selected Pi baseline (or marked) ends bare URLs at non-ASCII punctuation.

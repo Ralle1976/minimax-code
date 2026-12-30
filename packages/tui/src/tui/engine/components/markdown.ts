@@ -6,6 +6,12 @@ import { applyBackgroundToLine, visibleWidth, wrapTextWithAnsi } from "../utils.
 
 const STRICT_STRIKETHROUGH_REGEX = /^(~~)(?=[^\s~])((?:\\.|[^\\])*?(?:\\.|[^\s~\\]))\1(?=[^~]|$)/;
 
+// CJK prose separates URLs with `、`/`，`/`。` and closes them with `）`/`】`/`」`. Marked's
+// GFM url rule ends in `[^\s<]*`, so it swallows those delimiters and merges every following
+// URL into one link. Unencoded non-ASCII punctuation cannot appear in a URI, while unencoded
+// non-ASCII letters can (IDN hosts, CJK paths), so only punctuation ends a bare URL.
+const NON_ASCII_PUNCTUATION = /(?=[^\x00-\x7F])\p{P}/u;
+
 class StrictStrikethroughTokenizer extends Tokenizer {
 	override del(src: string): Tokens.Del | undefined {
 		const match = STRICT_STRIKETHROUGH_REGEX.exec(src);
@@ -20,6 +26,13 @@ class StrictStrikethroughTokenizer extends Tokenizer {
 			text,
 			tokens: this.lexer.inlineTokens(text),
 		};
+	}
+
+	override url(src: string): Tokens.Link | undefined {
+		const delimiter = NON_ASCII_PUNCTUATION.exec(src)?.index;
+		// Truncating before delegating keeps marked's own trailing-punctuation and
+		// balanced-parenthesis trimming, and keeps `raw` an exact prefix of the source.
+		return super.url(delimiter === undefined ? src : src.slice(0, delimiter));
 	}
 }
 

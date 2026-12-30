@@ -325,7 +325,8 @@
       "packages/local-runtime/test/unit/turn-interleaved-external-write.test.ts",
       "packages/local-runtime/test/unit/turn-interleaved-merge.test.ts",
       "packages/agent-extension/test/unit/tool-output-budget.test.ts",
-      "packages/harness/src/agent-host/execution/ptc/catalog.test.ts"
+      "packages/harness/src/agent-host/execution/ptc/catalog.test.ts",
+      "packages/tui/test/unit/tui-markdown-cjk-url.test.ts"
     ],
     "status-contract": [
       "packages/tui/test/unit/tui-build-mode-contract.test.ts"
