@@ -349,7 +349,8 @@ function versionedReleaseLauncherContents(
       [
         '#!/bin/sh',
         'set -eu',
-        'root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)',
+        // Shell builtins only: the launcher must still start when PATH lacks coreutils.
+        ['root=$(CDPATH= cd -- "${', '0%/*}" && pwd -P)'].join(''),
         `node=${quoteShell(runtimeExecutable)}`,
         ['if [ -n "$', '{MCODE_NODE:-}" ]; then'].join(''),
         '  node=$MCODE_NODE',

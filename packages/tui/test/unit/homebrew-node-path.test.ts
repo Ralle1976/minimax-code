@@ -163,7 +163,8 @@ describe('stable mise Node toolchain paths', () => {
     mkdirSync(path.dirname(versionExe), { recursive: true });
     mkdirSync(path.dirname(shimExe), { recursive: true });
     writeFileSync(versionExe, '');
-    writeFileSync(shimExe, '');
+    // POSIX requires the exec bit; Windows treats every file as executable.
+    writeFileSync(shimExe, '', { mode: 0o755 });
 
     expect(stableMiseNodeToolchainPath(versionExe, { MISE_DATA_DIR: customData })).toBe(shimExe);
   });

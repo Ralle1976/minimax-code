@@ -396,14 +396,16 @@ fs.writeFileSync(path.join(root, 'node_modules/better-sqlite3/index.js'), 'modul
     const currentVersionBin = path.join(miseData, 'installs', 'node', '26.14.0', 'bin');
     const shimsDir = path.join(miseData, 'shims');
     mkdirSync(currentVersionBin, { recursive: true });
-    mkdirSync(shimsDir, { recursive: true });
+    const shimNpmCli = path.join(shimsDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    mkdirSync(path.dirname(shimNpmCli), { recursive: true });
     const shimNode = path.join(shimsDir, 'node');
     const shimNpm = path.join(shimsDir, 'npm');
     writeFileSync(shimNode, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`, {
       mode: 0o755,
     });
-    // Native mise shims do not start with `#!` and delegate to the active Node's npm-cli.js.
+    // Native mise shims have no `#!`; the updater takes the npm-cli.js next to the pinned shim.
     writeFileSync(shimNpm, 'native-mise-shim', { mode: 0o755 });
+    writeFileSync(shimNpmCli, FAKE_NPM_CLI, { mode: 0o755 });
 
     const result = await runNpmPrefixUpdate(root, path.join(staleVersionBin, 'node'), {
       npmExecutable: path.join(staleVersionBin, 'npm'),
