@@ -54,7 +54,8 @@ const JWT_CLAIM_PATH = "https://api.openai.com/auth" as const;
 const DEFAULT_MAX_RETRIES = 0;
 const BASE_DELAY_MS = 1000;
 const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
-const DEFAULT_SSE_HEADER_TIMEOUT_MS = 30_000;
+const DEFAULT_SSE_HEADER_TIMEOUT_MS = 180_000;
+const CODEX_BASE_INSTRUCTIONS = "You are a helpful assistant.";
 const DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS = 15_000;
 const CODEX_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
 const WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE = 1009;
@@ -440,15 +441,17 @@ function buildRequestBody(
 	context: Context,
 	options?: OpenAICodexResponsesOptions,
 ): RequestBody {
-	const messages = convertResponsesMessages(model, context, CODEX_TOOL_CALL_PROVIDERS, {
-		includeSystemPrompt: false,
-	});
+	const messages = convertResponsesMessages(model, context, CODEX_TOOL_CALL_PROVIDERS);
 
 	const body: RequestBody = {
 		model: model.id,
 		store: false,
 		stream: true,
-		instructions: context.systemPrompt || "You are a helpful assistant.",
+		// The Codex backend requires `instructions`, but GPT-6.2/6.3 do not cache
+		// it: a system prompt sent here is billed in full on every request. Keep
+		// the field constant and short, and let the system prompt travel as the
+		// first developer message in `input`, which does hit the prompt cache.
+		instructions: CODEX_BASE_INSTRUCTIONS,
 		input: messages,
 		text: { verbosity: options?.textVerbosity || "low" },
 		include: ["reasoning.encrypted_content"],
