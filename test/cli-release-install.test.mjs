@@ -39,14 +39,20 @@ describe("npm installation command per platform", () => {
   });
 
   it("launches npm's JavaScript entry with the current Node binary on Windows", () => {
+    const execPath = "C:\\tools\\node\\node.exe";
     const install = npmInstallCommand({
       platform: "win32",
-      execPath: "C:\\tools\\node\\node.exe",
+      execPath,
       npmArgs,
       exists: (candidate) => candidate.endsWith("npm-cli.js"),
     });
-    assert.equal(install.command, "C:\\tools\\node\\node.exe");
-    assert.equal(install.args[0], "C:\\tools\\node\\node_modules\\npm\\bin\\npm-cli.js");
+    assert.equal(install.command, execPath);
+    // The entry is derived with the host `path` module; only Windows resolves this
+    // literal to an absolute path.
+    assert.equal(
+      install.args[0],
+      path.join(path.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js"),
+    );
     assert.deepEqual(install.args.slice(1), npmArgs);
   });
 });
