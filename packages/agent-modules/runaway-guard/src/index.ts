@@ -25,3 +25,13 @@ export {
 export { createRunawayGuard } from './guard.js';
 export { replayRunawayGuardTrajectory } from './replay.js';
 export { createProductionRunawayGuardToolPolicies } from './production-tool-policy.js';
+export {
+  createTurnConstraintGuard,
+  isBrowserLaunchCommand,
+  parseTurnConstraints,
+  type TurnConstraintGuard,
+  type TurnConstraintGuardOptions,
+  type TurnConstraintReminder,
+  type TurnConstraintReminderKind,
+  type TurnConstraints,
+} from './turn-constraint-guard.js';
