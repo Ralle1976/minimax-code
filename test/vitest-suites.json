@@ -328,7 +328,9 @@
       "packages/local-runtime/test/unit/turn-interleaved-merge.test.ts",
       "packages/agent-extension/test/unit/tool-output-budget.test.ts",
       "packages/harness/src/agent-host/execution/ptc/catalog.test.ts",
-      "packages/tui/test/unit/tui-markdown-cjk-url.test.ts"
+      "packages/tui/test/unit/tui-markdown-cjk-url.test.ts",
+      "packages/tui/test/unit/tui/controller/projection/status-metrics-flow.test.ts",
+      "packages/tui/test/unit/runtime-context-snapshot.test.ts"
     ],
     "status-contract": [
       "packages/tui/test/unit/tui-build-mode-contract.test.ts"

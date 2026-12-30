@@ -47,6 +47,10 @@ import {
 } from "./normalizers.js";
 import { projectTuiContextSnapshot } from "../projections/context-snapshot.js";
 
+const CONTEXT_SNAPSHOT_PAGE_SIZE = 80;
+/** Bounds the walk back to older messages when the newest page carries no usage. */
+const CONTEXT_SNAPSHOT_MAX_PAGES = 4;
+
 export class TuiProductAccess {
   constructor(
     private readonly context: TuiRuntimeAccessContext,
@@ -382,7 +386,7 @@ export class TuiProductAccess {
     const service = this.context.service("session.context-snapshot");
     const [sessionResponse, messagesResponse, models] = await Promise.all([
       service.getSession({ id: sessionId }),
-      service.getMessages({ id: sessionId, limit: 80 }),
+      service.getMessages({ id: sessionId, limit: CONTEXT_SNAPSHOT_PAGE_SIZE }),
       service.listModels({ sessionId }) as Promise<readonly TuiModel[]>,
     ]);
     const session = sessionResponse.session;
@@ -395,11 +399,29 @@ export class TuiProductAccess {
         selected.modelId !== session.model?.modelId)
         ? selected
         : (session.model ?? selected);
-    return projectTuiContextSnapshot({
-      messages: messagesResponse.messages ?? [],
-      active: session.status?.statusType === 1,
-      model,
-    });
+    const active = session.status?.statusType === 1;
+    const messages = [...(messagesResponse.messages ?? [])];
+    let snapshot = projectTuiContextSnapshot({ messages, active, model });
+    // The last usage row can sit behind a long tool or queue tail, so read past
+    // the newest page instead of reporting a session with committed usage as empty.
+    let page = messagesResponse;
+    for (
+      let reads = 1;
+      reads < CONTEXT_SNAPSHOT_MAX_PAGES &&
+      !snapshot.contextUsage &&
+      page.hasMore === true &&
+      page.nextCursor;
+      reads += 1
+    ) {
+      page = await service.getMessages({
+        id: sessionId,
+        limit: CONTEXT_SNAPSHOT_PAGE_SIZE,
+        before: page.nextCursor,
+      });
+      messages.unshift(...(page.messages ?? []));
+      snapshot = projectTuiContextSnapshot({ messages, active, model });
+    }
+    return snapshot;
   }
 
   async getActiveRun(sessionId: string): Promise<TuiActiveRunSnapshot> {
