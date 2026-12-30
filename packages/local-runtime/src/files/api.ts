@@ -23,6 +23,7 @@ import { generateDefaultWorktreeBranch } from '../worktrees/branch.js';
 import { IdeLauncher, IdeLauncherError } from '../ide/launcher.js';
 import { git as runGitProcess, gitRoot, type GitRunResult } from './git-process.js';
 import { resolvePath, toPortableRelativePath } from './path-utils.js';
+import { IGNORE_FILE_NAME, WorkspaceIgnoreMatcher } from './ignore-rules.js';
 import { routeFileSave } from './save.js';
 import { classifyExistingPathError } from './path-error.js';
 import { listWorkspaceGitWorktrees } from './worktrees.js';
@@ -1138,6 +1139,7 @@ async function listGitSearchCandidates(workspace: string): Promise<string[] | un
   ]);
   if (result.code !== 0 || deletedResult.code !== 0) return undefined;
   const deleted = new Set(deletedResult.stdout.split('\0').filter(Boolean));
+  const ignoreMatcher = new WorkspaceIgnoreMatcher(resolveWorkspace(workspace));
   const seen = new Set<string>();
   const candidates: string[] = [];
   for (const filePath of result.stdout.split('\0')) {
@@ -1150,6 +1152,8 @@ async function listGitSearchCandidates(workspace: string): Promise<string[] | un
       continue;
     }
     seen.add(filePath);
+    if (basename(filePath) === IGNORE_FILE_NAME) continue;
+    if (await ignoreMatcher.isIgnored(filePath)) continue;
     candidates.push(filePath);
   }
   return candidates;
@@ -1157,9 +1161,14 @@ async function listGitSearchCandidates(workspace: string): Promise<string[] | un
 
 async function listFsSearchCandidates(root: string): Promise<string[]> {
   const results: string[] = [];
+  const ignoreMatcher = new WorkspaceIgnoreMatcher(root);
   await walk(root, async (absolute, entry) => {
-    if (entry.isDirectory()) return true;
     const rel = relative(root, absolute);
+    if (entry.isDirectory()) {
+      return !(await ignoreMatcher.isIgnored(toPortableRelativePath(rel), true));
+    }
+    if (basename(rel) === IGNORE_FILE_NAME) return true;
+    if (await ignoreMatcher.isIgnored(toPortableRelativePath(rel))) return true;
     if (isSearchableRelativePath(rel)) results.push(rel);
     return true;
   });
