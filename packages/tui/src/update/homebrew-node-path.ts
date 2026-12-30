@@ -11,6 +11,17 @@ const HOMEBREW_NODE_KEG_PATH =
   /^(?<prefix>\/.+?)\/Cellar\/(?<formula>node(?:@\d+(?:\.\d+)*)?)\/[^/]+\/(?<tail>.+)$/u;
 const HOMEBREW_NODE_OPT_PATH = /^\/.+?\/opt\/node(?:@\d+(?:\.\d+)*)?\/.+$/u;
 
+// mise installs Node versions under <dataDir>/installs/node/<version>/... that
+// `mise up` can prune, while <dataDir>/shims/<cmd> (or a major-version symlink
+// under installs/node/<major>) stays stable across patch/minor upgrades.
+const MISE_NODE_INSTALL_PATH =
+  /^(?<dataDir>.+?)[\\/]installs[\\/]node[\\/](?<version>[^\\/]+)[\\/](?<tail>.+)$/u;
+const MISE_SHIM_PATH = /[\\/]shims[\\/][^\\/]+$/u;
+
+export function isMiseShimPath(file: string): boolean {
+  return MISE_SHIM_PATH.test(file);
+}
+
 /**
  * Maps a Node toolchain path (node, npm, ...) to the stable Homebrew
  * `opt/<formula>` path when it lives in, or resolves into, a versioned Cellar
@@ -43,27 +54,149 @@ export function stableHomebrewNodeToolchainPath(file: string): string {
   return file;
 }
 
-/** The running Node, mapped to its stable Homebrew path when applicable. */
+/**
+ * Maps a mise-managed versioned Node toolchain path (`.../mise/installs/node/<version>/...`)
+ * to its stable shim (`<dataDir>/shims/<cmd>`) when present, or a same-major symlink
+ * (`<dataDir>/installs/node/<major>/...`). Non-mise paths are returned unchanged.
+ */
+export function stableMiseNodeToolchainPath(
+  file: string,
+  environment: NodeJS.ProcessEnv = process.env,
+): string {
+  if (MISE_SHIM_PATH.test(file)) return file;
+  const pathImpl = pathModuleFor(file);
+  if (!pathImpl.isAbsolute(file)) return file;
+
+  const target = resolveFile(file);
+  const resolvedDirectory = target === undefined ? undefined : resolveDirectory(file, pathImpl);
+  const sources = [file, resolvedDirectory];
+  if (target !== undefined && pathImpl.basename(target) === pathImpl.basename(file)) {
+    sources.push(target);
+  }
+
+  for (const source of sources) {
+    if (!source) continue;
+    const parsed = parseMiseNodeInstall(source, pathImpl, environment);
+    if (!parsed) continue;
+    const dataDir = lexicalAncestor(file, parsed.dataDir, pathImpl) ?? parsed.dataDir;
+    const commandName = pathImpl.basename(file);
+    for (const shimCandidate of miseShimCandidates(dataDir, commandName, pathImpl, environment)) {
+      if (isExecutableFile(shimCandidate)) return shimCandidate;
+    }
+    const major = /^v?(\d+)\./u.exec(parsed.version)?.[1];
+    if (major && major !== parsed.version) {
+      const majorCandidate = pathImpl.join(dataDir, 'installs', 'node', major, parsed.tail);
+      if (
+        target === undefined
+          ? isExecutableFile(majorCandidate)
+          : resolveFile(majorCandidate) === target
+      ) {
+        return majorCandidate;
+      }
+    }
+    break;
+  }
+  return file;
+}
+
+/** Normalizes a Node toolchain path across Homebrew Cellar kegs and mise versioned installs. */
+export function stableNodeToolchainPath(
+  file: string,
+  environment: NodeJS.ProcessEnv = process.env,
+): string {
+  const homebrew = stableHomebrewNodeToolchainPath(file);
+  if (homebrew !== file) return homebrew;
+  return stableMiseNodeToolchainPath(file, environment);
+}
+
+/** The running Node, mapped to its stable Homebrew or mise path when applicable. */
 export function stableProcessNodeExecutable(): string {
-  return stableHomebrewNodeToolchainPath(process.execPath);
+  return stableNodeToolchainPath(process.execPath);
 }
 
 function homebrewOptPath(source: string, original = source): string | undefined {
   const groups = HOMEBREW_NODE_KEG_PATH.exec(source)?.groups;
   if (!groups?.prefix || !groups.formula || !groups.tail) return undefined;
-  const prefix = lexicalAncestor(original, groups.prefix) ?? groups.prefix;
+  const prefix = lexicalAncestor(original, groups.prefix, path.posix) ?? groups.prefix;
   return `${prefix}/opt/${groups.formula}/${groups.tail}`;
 }
 
-// Prefer the caller's spelling of the Homebrew prefix when it reaches the
-// resolved prefix through a symlinked ancestor (/var -> /private/var on macOS,
+function parseMiseNodeInstall(
+  source: string,
+  pathImpl: typeof path.posix | typeof path.win32,
+  environment: NodeJS.ProcessEnv,
+): { readonly dataDir: string; readonly version: string; readonly tail: string } | undefined {
+  const groups = MISE_NODE_INSTALL_PATH.exec(source)?.groups;
+  if (!groups?.dataDir || !groups.version || !groups.tail) return undefined;
+  if (!isMiseDataDir(groups.dataDir, pathImpl, environment)) return undefined;
+  return { dataDir: groups.dataDir, version: groups.version, tail: groups.tail };
+}
+
+function isMiseDataDir(
+  dataDir: string,
+  pathImpl: typeof path.posix | typeof path.win32,
+  environment: NodeJS.ProcessEnv,
+): boolean {
+  if (pathImpl.basename(dataDir).toLocaleLowerCase() === 'mise') return true;
+  const configuredDataDir = environment.MISE_DATA_DIR?.trim();
+  if (configuredDataDir) {
+    if (
+      configuredDataDir === dataDir ||
+      resolveDirectoryPath(configuredDataDir) === dataDir
+    ) {
+      return true;
+    }
+  }
+  const xdgDataHome = environment.XDG_DATA_HOME?.trim();
+  if (xdgDataHome && pathImpl.join(xdgDataHome, 'mise') === dataDir) return true;
+  try {
+    return statSync(pathImpl.join(dataDir, 'shims')).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function miseShimCandidates(
+  lexicalDataDir: string,
+  commandName: string,
+  pathImpl: typeof path.posix | typeof path.win32,
+  environment: NodeJS.ProcessEnv,
+): readonly string[] {
+  const candidates = [
+    pathImpl.join(lexicalDataDir, 'shims', commandName),
+    environment.MISE_DATA_DIR?.trim()
+      ? pathImpl.join(environment.MISE_DATA_DIR.trim(), 'shims', commandName)
+      : undefined,
+    environment.XDG_DATA_HOME?.trim()
+      ? pathImpl.join(environment.XDG_DATA_HOME.trim(), 'mise', 'shims', commandName)
+      : undefined,
+    environment.HOME?.trim()
+      ? pathImpl.join(environment.HOME.trim(), '.local', 'share', 'mise', 'shims', commandName)
+      : undefined,
+    pathImpl === path.win32 && environment.LOCALAPPDATA?.trim()
+      ? pathImpl.join(environment.LOCALAPPDATA.trim(), 'mise', 'shims', commandName)
+      : undefined,
+  ];
+  return [...new Set(candidates.filter((candidate): candidate is string => Boolean(candidate)))];
+}
+
+function pathModuleFor(file: string): typeof path.posix | typeof path.win32 {
+  return /^[A-Za-z]:[\\/]|^\\\\/u.test(file) ? path.win32 : path.posix;
+}
+
+// Prefer the caller's spelling of the Homebrew/mise root when it reaches the
+// resolved root through a symlinked ancestor (/var -> /private/var on macOS,
 // /home -> /var/home on image-based Linux).
-function lexicalAncestor(file: string, resolvedPrefix: string): string | undefined {
-  for (let current = path.dirname(file); ; current = path.dirname(current)) {
+function lexicalAncestor(
+  file: string,
+  resolvedPrefix: string,
+  pathImpl: typeof path.posix | typeof path.win32 = path,
+): string | undefined {
+  for (let current = pathImpl.dirname(file); ; current = pathImpl.dirname(current)) {
     if (current === resolvedPrefix || resolveDirectoryPath(current) === resolvedPrefix) {
       return current;
     }
-    if (path.dirname(current) === current) return undefined;
+    if (pathImpl.dirname(current) === current) return undefined;
   }
 }
 
@@ -83,9 +216,12 @@ function resolveFile(file: string): string | undefined {
   }
 }
 
-function resolveDirectory(file: string): string | undefined {
+function resolveDirectory(
+  file: string,
+  pathImpl: typeof path.posix | typeof path.win32 = path,
+): string | undefined {
   try {
-    return path.join(realpathSync(path.dirname(file)), path.basename(file));
+    return pathImpl.join(realpathSync(pathImpl.dirname(file)), pathImpl.basename(file));
   } catch {
     return undefined;
   }
