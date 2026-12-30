@@ -1,4 +1,6 @@
+import { once } from 'node:events';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
 
 import { describe, expect, it } from 'vitest';
 
@@ -16,6 +18,27 @@ async function collect(events: AsyncIterable<ThreadEvent>): Promise<ThreadEvent[
   const result: ThreadEvent[] = [];
   for await (const event of events) result.push(event);
   return result;
+}
+
+/** A Turn whose CLI hangs after `FAKE_MCODE_SPLIT` events, so only closing it ends the run. */
+function hangingThread(split: string) {
+  return fakeClient({
+    FAKE_MCODE_FIXTURE: fixture('cancelled'),
+    FAKE_MCODE_MODE: 'hang',
+    FAKE_MCODE_SPLIT: split,
+  }).startThread();
+}
+
+function busyOf(thread: object): boolean {
+  return (thread as { busy: boolean }).busy;
+}
+
+async function waitFor(condition: () => boolean, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(condition()).toBe(true);
 }
 
 describe('thread.runStreamed', () => {
@@ -209,5 +232,71 @@ describe('thread.runStreamed', () => {
 
     expect(error).toBeInstanceOf(MCodeAbortError);
     expect((error as MCodeAbortError).signal).toBe('SIGTERM');
+  });
+
+  it('cancels the Turn when the consumer closes the stream before the first next()', async () => {
+    const thread = hangingThread('3');
+    const { events } = await thread.runStreamed('sleep');
+
+    await events.return(undefined);
+
+    expect(busyOf(thread)).toBe(false);
+    // The Turn was cancelled, so the Thread accepts the next one instead of throwing ThreadBusyError.
+    const second = await thread.runStreamed('second');
+    await second.events.return(undefined);
+  });
+
+  it('cancels the Turn when the consumer throws into the stream before the first next()', async () => {
+    const thread = hangingThread('3');
+    const { events } = await thread.runStreamed('sleep');
+
+    await expect(events.throw(new Error('stop'))).rejects.toThrow('stop');
+
+    expect(busyOf(thread)).toBe(false);
+  });
+
+  it('accepts a repeated return() after the stream was already closed', async () => {
+    const thread = hangingThread('3');
+    const { events } = await thread.runStreamed('sleep');
+
+    await events.return(undefined);
+
+    await expect(events.return(undefined)).resolves.toEqual({ done: true, value: undefined });
+    expect(busyOf(thread)).toBe(false);
+  });
+
+  it('cancels the Turn when the consumer closes the stream while a next() is pending', async () => {
+    const thread = hangingThread('1');
+    const { events } = await thread.runStreamed('sleep');
+
+    expect((await events.next()).done).toBe(false);
+    // Caught before closing, so the rejection is never unhandled.
+    const pending = events.next().catch((error: unknown) => error);
+
+    await events.return(undefined);
+
+    expect(await pending).toBeInstanceOf(MCodeAbortError);
+    expect(busyOf(thread)).toBe(false);
+  });
+
+  it('cancels the Turn when a Readable wrapping the stream is destroyed', async () => {
+    const thread = hangingThread('3');
+    const { events } = await thread.runStreamed('sleep');
+
+    const stream = Readable.from(events);
+    stream.destroy();
+    await once(stream, 'close');
+
+    await waitFor(() => !busyOf(thread));
+  });
+
+  it('lets an untouched stream run to completion and frees the Thread afterwards', async () => {
+    const thread = fakeClient({ FAKE_MCODE_FIXTURE: fixture('success-tools') }).startThread();
+
+    // The stream is neither read nor closed; the CLI still runs the Turn to completion.
+    await thread.runStreamed('go');
+    await waitFor(() => !busyOf(thread));
+
+    expect((await thread.run('second')).status).toBe('succeeded');
   });
 });

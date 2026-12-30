@@ -83,10 +83,11 @@ export class Thread {
   /**
    * Runs one Turn and yields CLI events as they arrive. `turn.failed` is an ordinary event; the
    * iterator throws only for process or protocol failures. Breaking out of the loop cancels the
-   * Turn and waits for the CLI to exit.
+   * Turn and waits for the CLI to exit, and so does closing the iterator before reading it.
    */
   async runStreamed(input: string, options: RunOptions = {}): Promise<StreamedTurn> {
-    return { events: this.stream(await this.start(input, options)) };
+    const started = await this.start(input, options);
+    return { events: closableStream(started, this.stream(started)) };
   }
 
   /** Ends (normally, by error or by `return()`) only after the Turn's resources are released. */
@@ -167,6 +168,39 @@ export class Thread {
       throw error;
     }
   }
+}
+
+/**
+ * Closing a generator that was never started skips its `finally` blocks, so an explicit
+ * `return()` / `throw()` on an unread stream would leave the CLI running and the Thread busy.
+ * Cancel the Turn first, then let the generator close itself. A stream nobody closes still runs
+ * to completion.
+ */
+function closableStream(
+  started: StartedTurn,
+  events: AsyncGenerator<ThreadEvent, void, undefined>,
+): AsyncGenerator<ThreadEvent, void, undefined> {
+  const closable: AsyncGenerator<ThreadEvent, void, undefined> = {
+    next: (...args) => events.next(...args),
+    return: async (value) => {
+      started.process.interrupt();
+      try {
+        return await events.return(value);
+      } finally {
+        await started.released;
+      }
+    },
+    throw: async (error) => {
+      started.process.interrupt();
+      try {
+        return await events.throw(error);
+      } finally {
+        await started.released;
+      }
+    },
+    [Symbol.asyncIterator]: () => closable,
+  };
+  return closable;
 }
 
 function throwIfAborted(signal: AbortSignal | undefined, sessionId: string | null): void {
