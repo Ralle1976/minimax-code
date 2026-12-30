@@ -127,6 +127,7 @@
       "packages/local-runtime-v2/src/services.test.ts",
       "packages/local-runtime-v2/src/service/turn-system/admission-contracts.test.ts",
       "packages/local-runtime-v2/src/service/session-system/sessions/lifecycle/record-service.test.ts",
+      "packages/local-runtime-v2/src/service/session-system/sessions/repo/drizzle/project-session-listing.test.ts",
       "packages/local-runtime-v2/src/application/session/session-title-policy.test.ts",
       "packages/local-runtime-v2/test/unit/agent/builtin/catalog.test.ts",
       "packages/local-runtime-v2/test/unit/agent/storage/agent.repository.test.ts",
