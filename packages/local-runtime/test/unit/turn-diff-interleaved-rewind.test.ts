@@ -89,7 +89,7 @@ describe('turn diff rewind with an outside change between two edits', () => {
 
     const record = await finalize();
 
-    expect(record.undo?.[0]?.interleaved).toBe(true);
+    expect(record.undo?.[0]?.interleavedExternalWrite).toBe(true);
   });
 
   it('skips the file and keeps the manual save when rewinding', async () => {
@@ -127,7 +127,7 @@ describe('turn diff rewind with an outside change between two edits', () => {
     await agentEdit('call-1', (text) => text.replace('blue', 'green'));
     await agentEdit('call-2', (text) => text.replace('10', '20'));
     const record = await finalize();
-    expect(record.undo?.[0]?.interleaved).toBeUndefined();
+    expect(record.undo?.[0]?.interleavedExternalWrite).toBeUndefined();
 
     const rewind = new LocalTurnDiffRewindCapability(store);
     const preview = await rewind.preview({ ...selection, turnIds: [TURN_ID] });

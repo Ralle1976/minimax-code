@@ -201,8 +201,8 @@ export interface LocalTurnDiffUndoEntry {
   file: string;
   before: LocalTurnDiffSnapshotEntry;
   after: LocalTurnDiffSnapshotEntry;
-  /** A write outside the turn landed between two captures, so `before` → `after` is not this turn's own change. */
-  interleaved?: true;
+  /** A write the turn never tracked landed between two captures of this file. */
+  interleavedExternalWrite?: boolean;
 }
 
 export type LocalTurnDiffToolCaptureStatus = 'started' | 'completed' | 'ambiguous' | 'failed';
