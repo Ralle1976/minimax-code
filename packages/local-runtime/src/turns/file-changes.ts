@@ -298,7 +298,9 @@ export class LocalTurnFileChangeCaptureService {
         const change = buildChangeFromSnapshots(file, snapshots.before, snapshots.after);
         if (!change.fileChange) continue;
         fileChanges.push(change.fileChange);
-        if (change.undo) undo.push(change.undo);
+        if (change.undo) {
+          undo.push(snapshots.interleaved ? { ...change.undo, interleaved: true } : change.undo);
+        }
         if (!change.undoable) undoable = false;
       }
 
@@ -392,6 +394,10 @@ export async function applyLocalTurnDiffSnapshotMutation(
 ): Promise<ApplyLocalTurnDiffMutationResult> {
   if (!record.undoable || !record.undo || record.undo.length === 0) {
     return { success: false, reason: 'not_undoable' };
+  }
+  // Restoring a merged snapshot would also undo an outside write the turn never owned.
+  if (record.undo.some((entry) => entry.interleaved)) {
+    return { success: false, reason: 'conflict' };
   }
   const sourceKey = action === 'revert' ? 'after' : 'before';
   const targetKey = action === 'revert' ? 'before' : 'after';
@@ -941,13 +947,14 @@ function changeStatus(
   return 'modified';
 }
 
-function mergeToolCaptures(
-  captures: LocalTurnDiffToolCapture[],
-): Map<string, { before: LocalTurnDiffSnapshotEntry; after: LocalTurnDiffSnapshotEntry }> {
-  const merged = new Map<
-    string,
-    { before: LocalTurnDiffSnapshotEntry; after: LocalTurnDiffSnapshotEntry }
-  >();
+interface MergedToolCapture {
+  before: LocalTurnDiffSnapshotEntry;
+  after: LocalTurnDiffSnapshotEntry;
+  interleaved?: true;
+}
+
+function mergeToolCaptures(captures: LocalTurnDiffToolCapture[]): Map<string, MergedToolCapture> {
+  const merged = new Map<string, MergedToolCapture>();
   for (const capture of captures) {
     const beforeByFile = new Map(capture.before.map((entry) => [entry.file, entry]));
     const afterByFile = new Map(capture.after.map((entry) => [entry.file, entry]));
@@ -957,6 +964,9 @@ function mergeToolCaptures(
       if (!before || !after) continue;
       const existing = merged.get(file);
       if (existing) {
+        // The chain only holds while each capture starts where the last one ended;
+        // anything else was written outside the turn and is not ours to revert.
+        if (snapshotHash(existing.after) !== snapshotHash(before)) existing.interleaved = true;
         existing.after = after;
       } else {
         merged.set(file, { before, after });

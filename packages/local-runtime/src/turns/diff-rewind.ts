@@ -295,6 +295,7 @@ function analyzeEntry(
     return { key: fallbackKey, status: 'skipped', rejectKey: false };
   }
   const key = previewFileKey(record.workspaceDir, file);
+  if (entry.interleaved) return { key, status: 'skipped', rejectKey: true };
   if (recordPaths.has(file) || rejectedKeys.has(key)) {
     return { key, status: 'skipped', rejectKey: true };
   }
