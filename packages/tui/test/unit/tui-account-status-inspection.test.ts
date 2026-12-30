@@ -1,13 +1,23 @@
 /**
  * Focused coverage for the `/status` account identity and Token Plan quota
- * countdown that the public projection ships.
+ * countdown that the public projection ships, and for the memory gate notice
+ * `/status` and `/doctor` show when the Runtime keeps memory off.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { normalizeAccountStatus } from "../../src/runtime/adapters/normalizers.js";
-import { formatTuiAccountStatus } from "../../src/tui/features/inspection/product-inspection.js";
+import {
+  normalizeAccountStatus,
+  normalizeRuntimeDiagnostics,
+} from "../../src/runtime/adapters/normalizers.js";
+import {
+  formatTuiAccountStatus,
+  formatTuiRuntimeDiagnostics,
+} from "../../src/tui/features/inspection/product-inspection.js";
 
 const nowMs = Date.UTC(2026, 9, 27, 7, 40);
+
+const MEMORY_NOTICE =
+  "memory.enabled is true in config.yaml, but this CLI/TUI runtime keeps memory off.";
 
 function statusWithResets(
   fiveHourResetAtMs: number,
@@ -96,7 +106,52 @@ describe("MCode /status account presentation", () => {
     vi.useFakeTimers({ now: nowMs });
 
     expect(statusWithResets(nowMs + 30_000, nowMs - 1)).toMatch(
-      /5-hour: 100% left \u00b7 resets in <1m[\s\S]*Weekly: 99% left \u00b7 reset pending/u,
+      /5-hour: 100% left · resets in <1m[\s\S]*Weekly: 99% left · reset pending/u,
     );
+  });
+
+  it("shows the Runtime's memory gate notice in /status", () => {
+    const output = formatTuiAccountStatus(
+      normalizeAccountStatus({
+        provider: { id: "minimax", authMode: "managed-login" },
+        auth: { tokenPresent: true },
+        memory: { configured: true, available: false, notice: MEMORY_NOTICE },
+        warnings: [],
+      }),
+    );
+
+    expect(output).toContain(MEMORY_NOTICE);
+  });
+
+  it("shows no memory line in /status when the Runtime reports none", () => {
+    const output = formatTuiAccountStatus(
+      normalizeAccountStatus({
+        provider: { id: "minimax", authMode: "managed-login" },
+        auth: { tokenPresent: true },
+        warnings: [],
+      }),
+    );
+
+    expect(output).not.toContain("memory.enabled");
+  });
+
+  it("shows the Runtime's memory gate notice in /doctor", () => {
+    const output = formatTuiRuntimeDiagnostics(
+      normalizeRuntimeDiagnostics({
+        status: "ok",
+        memory: { configured: true, available: false, notice: MEMORY_NOTICE },
+        warnings: [],
+      }),
+    );
+
+    expect(output).toContain(`Memory: ${MEMORY_NOTICE}`);
+  });
+
+  it("shows no memory line in /doctor when the Runtime reports none", () => {
+    const output = formatTuiRuntimeDiagnostics(
+      normalizeRuntimeDiagnostics({ status: "ok", warnings: [] }),
+    );
+
+    expect(output).not.toContain("Memory:");
   });
 });

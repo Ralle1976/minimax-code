@@ -2,7 +2,11 @@ import { ThinkingLevel, type IAgentConfig, type IModelRef } from '@mavis/protoco
 import type { Api, Model } from '@earendil-works/pi-ai';
 import type { ThinkingLevel as PiThinkingLevel } from '@earendil-works/pi-agent-core';
 import type { LLMModelConfig } from '@mavis/agent-core/pi-turn-runner';
-import { withOpenCodeGoHeaders, withOpenRouterAttributionHeaders } from '@mavis/shared';
+import {
+  withCommandCodeSessionHeaders,
+  withOpenCodeGoHeaders,
+  withOpenRouterAttributionHeaders,
+} from '@mavis/shared';
 import { logger } from '../common/logger.js';
 import {
   isManagedProviderBaseUrl,
@@ -417,21 +421,26 @@ export class LocalModelResolver implements LocalModelResolverLike {
       thinkingOn && protocolThinking?.completionsThinkingFormat === 'openai'
         ? { thinkingFormat: 'openai' as const, supportsReasoningEffort: true }
         : undefined;
-    const compat = resolveLocalModelCompatibility({
-      api: effectiveApi,
-      provider: input.provider,
-      forceAdaptiveThinking,
-      completionsThinkingCompat,
-    });
-
     const resolvedBaseUrl =
       effectiveApi === 'anthropic-messages'
         ? normalizeMessagesBaseUrlForPi(input.baseUrl)
         : input.baseUrl.replace(/\/+$/u, '');
+    const compat = resolveLocalModelCompatibility({
+      api: effectiveApi,
+      provider: input.provider,
+      baseUrl: resolvedBaseUrl,
+      forceAdaptiveThinking,
+      completionsThinkingCompat,
+    });
+
     const headers = buildLocalProviderHeaders({
-      headers: withOpenCodeGoHeaders(
+      headers: withCommandCodeSessionHeaders(
         resolvedBaseUrl,
-        withOpenRouterAttributionHeaders(resolvedBaseUrl, input.configHeaders),
+        withOpenCodeGoHeaders(
+          resolvedBaseUrl,
+          withOpenRouterAttributionHeaders(resolvedBaseUrl, input.configHeaders),
+          input.sessionId,
+        ),
         input.sessionId,
       ),
       managedProvider: input.managedProvider,

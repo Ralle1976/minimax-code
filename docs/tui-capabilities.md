@@ -96,6 +96,15 @@ The evidence column summarizes the historical TUI 0.3.11 restoration record from
 | Files, shell, subagents, sessions, headless, ACP | Actual runtime retained | BYOK, file reads, session resume, ACP, sandbox, and status protocol tests |
 | Built-in skills, MCP, plugin tools | Original TUI assets and activation conditions retained | Asset build, plugin, and MCP tests; no claim that every skill has passed a real task |
 
+## Memory
+
+Memory stays off in the TUI and in embedded command-line runtimes: they run a v2
+Runtime without a Scheduler, so Cron, memory and Computer Use are unavailable
+there. Setting `memory.enabled: true` in the data directory's `config.yaml` does
+not turn memory on in these runtimes and does not change any turn. `/status` and
+`/doctor` report the setting as configured but unavailable, so a config that
+expects memory is not silently ignored. Memory runs in the Desktop app only.
+
 ## Model request timeouts
 
 Each model request attempt has a first-response bound: if the provider accepts

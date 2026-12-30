@@ -21,6 +21,7 @@ import {
   readPtcNativeCatalog,
   readPtcTurnReminder,
   registerPtcTurnChildTodoWrite,
+  registerPtcTurnChildToolNames,
 } from './catalog.js';
 import { createPtcChildDisplayPreview } from './child/child-display-preview.js';
 import {
@@ -187,6 +188,9 @@ export function observePtcTurnAdmission(
   // Every Turn, PTC or not: the fixed Todo cadence hook reads this back to
   // know whether TodoWrite is reachable through run_code on this Turn.
   registerPtcTurnChildTodoWrite(input.lease.sessionId, input.assembly.tools);
+  // Same reason for the tool-output budget: a direct call's artifact needs
+  // `read`, which a PTC Turn offers only inside run_code.
+  registerPtcTurnChildToolNames(input.lease.sessionId, input.assembly.tools);
   observePtcAdmission(input, ptc.ptcTools !== undefined, options, {
     ...prefix,
     nativeCatalog: readPtcNativeCatalog(input.assembly.tools) ?? input.assembly.tools,

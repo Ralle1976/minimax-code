@@ -6,6 +6,7 @@ import type {
 } from '@mavis/agent-runtime';
 import {
   createRunawayGuard,
+  createTurnConstraintGuard,
   type RunawayGuardOptions,
   type RunawayGuardReminderObservation,
   type RunawayGuardTrustedToolProvenance,
@@ -57,6 +58,7 @@ export interface RunawayGuardExtensionOptions extends RunawayGuardShadowExtensio
   readonly remindAfterOccurrences?: number;
   readonly onReminder?: (observation: RunawayGuardReminderObservation) => void | Promise<void>;
   readonly shouldRemind?: (ctx: TurnAssemblyCtx) => boolean;
+  readonly nowMs?: () => number;
 }
 
 /** Observation-only adapter over the same Turn-local domain detector. */
@@ -75,12 +77,15 @@ function createRunawayGuardExtension(
   options: RunawayGuardExtensionOptions,
   afterOccurrences?: number,
 ): AgentExtension {
+  const nowMs = options.nowMs ?? Date.now;
   const guard = createRunawayGuard({
     toolPolicies: options.toolPolicies,
     maxFingerprintBytes: options.maxFingerprintBytes,
     onSignal: options.onSignal,
     remindAfterOccurrences: afterOccurrences,
   });
+  const constraintGuard =
+    afterOccurrences === undefined ? undefined : createTurnConstraintGuard({ nowMs });
   const trustedToolProvenanceByTurn = new Map<
     string,
     Map<string, RunawayGuardTrustedToolProvenance>
@@ -90,6 +95,7 @@ function createRunawayGuardExtension(
       if (!isEnabledBestEffort(options.isEnabled)) {
         guard.clearDetectionStreaks(ctx);
         clearTrustedToolProvenance(trustedToolProvenanceByTurn, ctx);
+        constraintGuard?.finishTurn(ctx);
         return undefined;
       }
       const provenance = trustedTaskOutputProvenance(event.toolCall);
@@ -105,14 +111,18 @@ function createRunawayGuardExtension(
     if (event.signal.aborted) {
       guard.clearDetectionStreaks(ctx);
       clearTrustedToolProvenance(trustedToolProvenanceByTurn, ctx);
+      constraintGuard?.finishTurn(ctx);
       return;
     }
     if (!isEnabledBestEffort(options.isEnabled)) {
       guard.clearDetectionStreaks(ctx);
       clearTrustedToolProvenance(trustedToolProvenanceByTurn, ctx);
+      constraintGuard?.finishTurn(ctx);
       return;
     }
     try {
+      const remindAllowed =
+        afterOccurrences !== undefined && shouldApplyReminder(options.shouldRemind, ctx);
       const reminder = guard.observe(
         ctx,
         {
@@ -126,12 +136,26 @@ function createRunawayGuardExtension(
             event.message,
           ),
         },
-        afterOccurrences !== undefined && shouldApplyReminder(options.shouldRemind, ctx),
+        remindAllowed,
       );
-      if (!reminder) return;
-      event.agent.steer({ role: 'user', content: reminder.content, timestamp: Date.now() });
-      guard.markReminderInjected(ctx);
-      notifyBestEffort(options.onReminder, reminder.observation);
+      if (reminder) {
+        event.agent.steer({ role: 'user', content: reminder.content, timestamp: nowMs() });
+        guard.markReminderInjected(ctx);
+        notifyBestEffort(options.onReminder, reminder.observation);
+        return;
+      }
+      if (!constraintGuard || !remindAllowed) return;
+      const constraintReminder = constraintGuard.observeStep(ctx, ctx.userInput?.text, {
+        message: event.message,
+        toolResults: event.toolResults,
+        blockedToolCalls: event.blockedToolCalls,
+      });
+      if (!constraintReminder) return;
+      event.agent.steer({
+        role: 'user',
+        content: constraintReminder.content,
+        timestamp: nowMs(),
+      });
     } catch {
       // Detection, host facts, steering and observers must all fail open.
     }
@@ -145,7 +169,18 @@ function createRunawayGuardExtension(
         ? 'Observe bounded deterministic convergence signals without steering or stopping the Agent.'
         : 'Observe deterministic convergence signals and inject one bounded strategy reminder.'),
     init(pi) {
-      if (afterOccurrences !== undefined) pi.on('before_tool_call', beforeToolCall);
+      if (afterOccurrences !== undefined) {
+        pi.on('before_tool_call', beforeToolCall);
+        pi.on('turn_start', (_event, ctx) => {
+          try {
+            if (isEnabledBestEffort(options.isEnabled)) {
+              constraintGuard?.beginTurn(ctx, ctx.userInput?.text);
+            }
+          } catch {
+            // Turn constraint initialization must fail open.
+          }
+        });
+      }
       pi.on('on_step_end', onStepEnd);
       pi.on('turn_end', (_event, ctx) => {
         try {
@@ -153,6 +188,7 @@ function createRunawayGuardExtension(
           if (summary) notifyBestEffort(options.onTurnSummary, summary);
         } finally {
           clearTrustedToolProvenance(trustedToolProvenanceByTurn, ctx);
+          constraintGuard?.finishTurn(ctx);
         }
       });
     },

@@ -1,4 +1,5 @@
 import {
+  withCommandCodeSessionHeaders,
   withMiniMaxCodeUserAgent,
   withOpenCodeGoHeaders,
   withOpenRouterAttributionHeaders,
@@ -32,9 +33,13 @@ export function buildProviderHeaders(input: {
   const defaults = defaultProviderHeaders(input.api, input.apiKey);
   const headers = new Headers(defaults);
   const attributedHeaders = withMiniMaxCodeUserAgent(
-    withOpenCodeGoHeaders(
+    withCommandCodeSessionHeaders(
       input.baseUrl,
-      withOpenRouterAttributionHeaders(input.baseUrl, input.headers),
+      withOpenCodeGoHeaders(
+        input.baseUrl,
+        withOpenRouterAttributionHeaders(input.baseUrl, input.headers),
+        input.sessionId,
+      ),
       input.sessionId,
     ),
   );
