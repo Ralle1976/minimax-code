@@ -413,3 +413,12 @@ For future changes, add one entry per MiniMax patch with:
 - Change: append `exit $LASTEXITCODE` after the scriptblock invocation (stdin transport) and after `Invoke-Expression` (ConstrainedLanguage transport).
 - Upstream PR: not opened.
 - Validation (Windows 11 x64 build 26200, PowerShell 5.1 default, Node 24.18.0): `packages/local-runtime/test/unit/child-bash-lifecycle.test.ts` 'failure' mode fails before the fix (`expected 'succeeded' to be 'failed'`) and passes after; 'timeout' and 'cancel' modes unaffected. Focused re-run of the affected suites and full `pnpm test:capabilities` show no new failures. Not run: pwsh 7 host validation, ConstrainedLanguage host validation (launcher covered by structure assertions only), macOS/Linux regression runs.
+
+## 2026-12-22: Cache the Codex system prompt and extend the SSE header timeout
+
+- Reason: the Codex backend does not cache a system prompt sent as the top-level `instructions` field, so every request re-billed it in full. The 30 s default SSE header timeout also aborted long reasoning turns before the backend answered (issue 709, openai-codex OAuth provider).
+- Affected package: `@earendil-works/pi-ai` OpenAI Codex Responses provider only (`src/providers/openai-codex-responses.ts`).
+- Change: send the system prompt as the first developer message in `input`, the shape the other Responses providers use and the backend caches, and keep `instructions` at the constant `CODEX_BASE_INSTRUCTIONS` because the backend still requires the field. Raise `DEFAULT_SSE_HEADER_TIMEOUT_MS` from 30 000 to 180 000.
+- Tradeoff: the header timeout is a module-level default that applies to every Codex Responses stream, so a stalled backend is reported up to 150 s later.
+- Upstream PR: not opened.
+- Validation (Linux x64, Node 22.22.1): focused `packages/ai/test/openai-codex-request-contract.test.ts` (2 passed) and `packages/ai/test/openai-codex-stream.test.ts` (28 passed), run through a temporary config derived from `vitest.oss.config.mjs` because vendored upstream suites remain outside this distribution's verification gates. Not run: a real Codex backend request, Windows and macOS hosts.
