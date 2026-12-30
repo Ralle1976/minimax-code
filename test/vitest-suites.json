@@ -330,7 +330,8 @@
       "packages/harness/src/agent-host/execution/ptc/catalog.test.ts",
       "packages/tui/test/unit/tui-markdown-cjk-url.test.ts",
       "packages/tui/test/unit/tui/controller/projection/status-metrics-flow.test.ts",
-      "packages/tui/test/unit/runtime-context-snapshot.test.ts"
+      "packages/tui/test/unit/runtime-context-snapshot.test.ts",
+      "packages/local-runtime/test/unit/runtime-doctor-memory-gate.test.ts"
     ],
     "status-contract": [
       "packages/tui/test/unit/tui-build-mode-contract.test.ts"

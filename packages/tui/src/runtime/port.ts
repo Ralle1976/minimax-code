@@ -1016,6 +1016,8 @@ export interface TuiAccountStatus {
   tokenPlanSummary?: TuiTokenPlanSummary;
   tokenPlanQuota?: TuiTokenPlanQuota;
   warnings: string[];
+  /** Set when config.yaml enables memory on a runtime that keeps it off. */
+  memoryNotice?: string;
 }
 
 export interface TuiInstructionSource {
@@ -1068,6 +1070,8 @@ export interface TuiRuntimeDiagnostics {
   apiKeyPresent?: boolean;
   customProviderCount?: number;
   warnings: string[];
+  /** Set when config.yaml enables memory on a runtime that keeps it off. */
+  memoryNotice?: string;
 }
 
 export interface TuiProjectMcpPreview {
