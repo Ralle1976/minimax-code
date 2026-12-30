@@ -33,19 +33,7 @@ export class TuiPermissionModeFlow {
   }
 
   async refresh(): Promise<void> {
-    const refreshSequence = ++this.refreshSequence;
-    const mutationSequence = this.mutationSequence;
-    const mode = await this.options.runtime.getPermissionMode();
-    if (
-      this.isStopped() ||
-      refreshSequence !== this.refreshSequence ||
-      mutationSequence !== this.mutationSequence ||
-      this.updatingValue
-    ) {
-      return;
-    }
-    this.modeValue = mode;
-    this.options.onChanged();
+    await this.readLiveMode();
   }
 
   async cycle(): Promise<void> {
@@ -56,6 +44,18 @@ export class TuiPermissionModeFlow {
       return;
     }
 
+    // Cycle from the live mode: the cache can lag behind out-of-band config edits.
+    try {
+      await this.readLiveMode();
+    } catch {
+      // Fall back to the cached mode below.
+    }
+    if (this.isStopped() || this.updatingValue) return;
+    if (!this.modeValue) {
+      this.options.setHint('Permission mode is managed by Desktop');
+      this.options.onChanged();
+      return;
+    }
     await this.set(nextTuiPermissionMode(this.modeValue));
   }
 
@@ -67,9 +67,28 @@ export class TuiPermissionModeFlow {
       return;
     }
     if (nextMode === this.modeValue) {
-      this.options.setHint(`Permission mode · ${formatTuiPermissionMode(nextMode)}`);
-      this.options.onChanged();
-      return;
+      // The cache can lag behind out-of-band config edits; confirm the live
+      // mode before treating this as a no-op. On a failed read, re-apply the
+      // mode rather than trust the cache.
+      let readFailed = false;
+      try {
+        await this.readLiveMode();
+      } catch {
+        readFailed = true;
+      }
+      if (this.isStopped() || this.updatingValue) return;
+      if (!readFailed) {
+        if (!this.modeValue) {
+          this.options.setHint('Permission mode is managed by Desktop');
+          this.options.onChanged();
+          return;
+        }
+        if (nextMode === this.modeValue) {
+          this.options.setHint(`Permission mode · ${formatTuiPermissionMode(nextMode)}`);
+          this.options.onChanged();
+          return;
+        }
+      }
     }
     this.updatingValue = true;
     const mutationSequence = ++this.mutationSequence;
@@ -99,10 +118,26 @@ export class TuiPermissionModeFlow {
     }
   }
 
-  showStatus(): void {
+  async showStatus(): Promise<void> {
+    let mode: TuiPermissionMode | undefined;
+    let readFailed = false;
+    try {
+      mode = await this.readLiveMode();
+    } catch {
+      readFailed = true;
+      mode = this.modeValue;
+    }
+    if (this.isStopped()) return;
+    if (readFailed && !mode) {
+      this.options.append(
+        'Permission mode could not be read. Retry /permission status.',
+        'warning',
+      );
+      return;
+    }
     this.options.append(
-      this.modeValue
-        ? `Permission mode: ${formatTuiPermissionMode(this.modeValue)}.`
+      mode
+        ? `Permission mode: ${formatTuiPermissionMode(mode)}.`
         : 'Permission mode is managed by Desktop.',
     );
   }
@@ -112,6 +147,28 @@ export class TuiPermissionModeFlow {
     this.refreshSequence += 1;
     this.mutationSequence += 1;
     this.updatingValue = false;
+  }
+
+  /**
+   * Reads the effective mode from the Runtime and refreshes the cache unless
+   * a newer refresh or mutation owns it. Returns the live value; throws when
+   * the Runtime read fails.
+   */
+  private async readLiveMode(): Promise<TuiPermissionMode | undefined> {
+    const refreshSequence = ++this.refreshSequence;
+    const mutationSequence = this.mutationSequence;
+    const mode = await this.options.runtime.getPermissionMode();
+    if (
+      this.isStopped() ||
+      refreshSequence !== this.refreshSequence ||
+      mutationSequence !== this.mutationSequence ||
+      this.updatingValue
+    ) {
+      return mode;
+    }
+    this.modeValue = mode;
+    this.options.onChanged();
+    return mode;
   }
 
   private isStopped(): boolean {

@@ -242,6 +242,7 @@ function renderTerminalViewport(
 function createRuntime(): TuiRuntime {
   const abortSession = vi.fn(async () => true);
   let currentGoal: Awaited<ReturnType<TuiRuntime["getGoal"]>>;
+  let permissionMode: Awaited<ReturnType<TuiRuntime["getPermissionMode"]>> = "auto";
   let createdSession:
     | {
         sessionId: string;
@@ -417,8 +418,11 @@ function createRuntime(): TuiRuntime {
       state: "hidden" as const,
       providerId: "openai-codex" as const,
     })),
-    getPermissionMode: vi.fn(async () => "auto" as const),
-    setPermissionMode: vi.fn(async (mode) => mode),
+    getPermissionMode: vi.fn(async () => permissionMode),
+    setPermissionMode: vi.fn(async (mode) => {
+      permissionMode = mode;
+      return mode;
+    }),
     getPlanModeCapabilities: vi.fn(async () => ({ entryEnabled: true })),
     getPendingQuestionnaire: vi.fn(async () => undefined),
     getLatestPlanReview: vi.fn(async () => undefined),
